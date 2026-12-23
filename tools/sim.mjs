@@ -1,43 +1,57 @@
 // Bot against bot, every faction pairing, to find crashes and see the balance.
 //   node tools/sim.mjs [games per pairing = 10] [seed = 1]
-import { newGame, apply, replay, RULES } from '../src/engine.js';
+//   LEVELS=hard,medium node tools/sim.mjs 20     (bot level for the first and second seat; default medium,medium)
+//   R_clock=10 node tools/sim.mjs                 (override any number in RULES)
+import { newGame, replay, RULES } from '../src/engine.js';
+import { botTurn, seededRandom, WEIGHTS, deckForLevel } from '../src/bot.js';
+import { CARDS } from '../src/cards.js';
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('R_')) RULES[k.slice(2)] = isNaN(+v) ? v === 'true' : +v;
-console.log('rules', JSON.stringify(RULES));
-import { botTurn } from '../src/bot.js';
-
+// CARDS="fs_skitter.cost=1;bb_king.hp=10;fs_synapse.kw.regen=2" tries card changes without editing cards.js
+for (const part of (process.env.CARDS || '').split(';').filter(Boolean)) {
+  const [path, val] = part.split('='), keys = path.split('.');
+  let o = CARDS[keys[0]];
+  for (const k of keys.slice(1, -1)) o = o[k];
+  o[keys[keys.length - 1]] = isNaN(+val) ? val : +val;
+}
+if (process.env.CARDS) console.log('cards', process.env.CARDS);
+for (const [k, v] of Object.entries(process.env)) if (k.startsWith('W_')) WEIGHTS[k.slice(2)] = +v;
+if (Object.keys(process.env).some((k) => k.startsWith('W_'))) console.log('weights', JSON.stringify(WEIGHTS));
 const N = +(process.argv[2] || 10), SEED = +(process.argv[3] || 1);
+const LEVELS = (process.env.LEVELS || 'medium,medium').split(',');
 const F = ['bb', 'fs', 'mc'];
-const wins = {}, seats = [0, 0], lengths = [], played = {}, clock = { n: 0 }, keeps = [];
-let games = 0;
+const wins = {}, seats = [0, 0], lengths = [], how = {}, colossus = { built: 0, games: 0 }, byLevel = {};
+let games = 0, unfinished = 0;
 const t0 = Date.now();
+console.log('rules', JSON.stringify(RULES), 'levels', LEVELS.join(' v '));
 for (const a of F) for (const b of F) {
   for (let g = 0; g < N; g++) {
     const seed = SEED * 100000 + games;
-    const s = newGame({ seed, factions: [a, b] });
+    const lv = process.env.SWAP && games % 2 ? [LEVELS[1], LEVELS[0]] : LEVELS;
+    const decks = [deckForLevel(lv[0], a), deckForLevel(lv[1], b)];
+    const s = newGame({ seed, factions: [a, b], decks });
+    const rng = seededRandom(seed);
     const turns = [];
-    while (!s.over && s.turn < 60) {
-      const acts = botTurn(s);
-      turns.push(acts);
-      for (const x of acts) if (x.t === 'play') { /* counted below from the replay */ }
-    }
-    // the replay must land on the same board
-    const r = replay({ seed, factions: [a, b] }, turns);
+    let lastHow = null, built = false;
+    while (!s.over && s.turn < 80) turns.push(botTurn(s, { level: lv[s.active], rng, onEvents: (ev) => { for (const e of ev) { if (e.e === 'damage') lastHow = e.how; if (e.e === 'colossus') built = true; } } }));
+    const r = replay({ seed, factions: [a, b], decks }, turns);
     if (JSON.stringify(r) !== JSON.stringify(s)) { console.error('REPLAY MISMATCH', a, b, seed); process.exit(1); }
     games++;
     lengths.push(Math.ceil(s.turn / 2));
-    if (s.turn >= 60 && !s.over) { console.log('no winner after 60 turns', a, b, seed); continue; }
+    if (a === 'mc' || b === 'mc') { colossus.games++; if (built) colossus.built++; }
+    if (!s.over) { unfinished++; continue; }
     const w = s.winner, wf = [a, b][w];
     seats[w]++;
-    const key = a === b ? `${a} mirror` : [a, b].sort().join(' v ');
-    wins[key] = wins[key] || {}; wins[key][wf] = (wins[key][wf] || 0) + 1;
-    keeps.push(s.players[w].keep);
-    if (s.players[1 - w].turns >= 10) clock.n++;
+    byLevel[lv[w]] = (byLevel[lv[w]] || 0) + 1;
+    const key = lastHow === 'clock' ? 'siege clock' : wf === 'fs' || [a, b][1 - w] !== 'fs' ? 'King killed' : 'Synapses destroyed';
+    how[key] = (how[key] || 0) + 1;
+    const mk = a === b ? `${a} mirror` : [a, b].sort().join(' v ');
+    wins[mk] = wins[mk] || {}; wins[mk][wf] = (wins[mk][wf] || 0) + 1;
   }
 }
-const avg = (a) => (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1);
-console.log(`${games} games in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+const avg = (x) => (x.reduce((p, q) => p + q, 0) / x.length).toFixed(1);
+console.log(`${games} games in ${((Date.now() - t0) / 1000).toFixed(1)} s${unfinished ? `, ${unfinished} unfinished after 40 rounds` : ''}`);
 console.log('rounds per game: avg', avg(lengths), 'min', Math.min(...lengths), 'max', Math.max(...lengths));
-console.log('wins by seat (first, second):', seats.join(' / '));
-console.log('games that reached the siege clock:', clock.n);
-console.log("winner's Keep HP left: avg", avg(keeps));
+console.log('wins by seat (first, second):', seats.join(' / '), ' how:', JSON.stringify(how));
+if (process.env.SWAP) console.log('wins by level:', JSON.stringify(byLevel));
+console.log(`Colossus completed in ${colossus.built} of ${colossus.games} games with Mech`);
 for (const [k, v] of Object.entries(wins)) console.log(' ', k.padEnd(12), JSON.stringify(v));

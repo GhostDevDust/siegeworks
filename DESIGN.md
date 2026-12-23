@@ -1,9 +1,9 @@
 # Siegeworks (working title)
 
 A two-player game you play with friends a turn at a time. It's part chess (pieces on a small grid, each with its own
-way of moving), part Gwent (a faction deck, cards that go into set rows, a leader power), part Besiege (you bolt
-contraptions together from part cards), and part tower defense (your towers shoot on their own while your friend
-is taking their turn).
+way of moving, and a King to protect), part Gwent (factions that play very differently, cards that go into set rows,
+a leader power, deck building), part Besiege (you bolt contraptions and a giant robot together from part cards), and
+part tower defense (your towers shoot on their own while your friend is taking their turn).
 
 A turn takes 5 to 30 minutes. You open the game, watch a replay of your friend's last turn, plan your answer, play
 it, and send the turn back. Then you forget about it until they've moved, a few hours or a few days later.
@@ -14,42 +14,62 @@ Other names to consider: Keepbreakers, Ramshackle, Rook & Ruin.
 
 1. **Every turn is a puzzle you can sit with.** The board is fully visible and everything is fixed numbers, no dice.
    Card draws are the only luck. You can try moves and undo them until you hit End Turn.
-2. **Prepare, then strike.** Building a contraption takes a few turns, and your friend can see it coming. Towers
-   you place keep defending while you're away.
-3. **Three factions that play differently.** Bloodbath hits hard and grows. Farsiders cheat space and swarm.
-   Mech builds the best machines and outlasts you.
-4. **Short matches.** About 8 to 11 turns each (the bots average 9.5). A match fits in two weeks of casual play, or under an hour if you
-   both play at once.
+2. **Prepare, then strike.** Building a contraption or the Colossus takes a few turns, and your friend can see it
+   coming. Towers you place keep defending while you're away.
+3. **Three factions that play differently, with different ways to lose.** Bloodbath's King leads from the front.
+   Farsiders have no King, only a Hivemind. Mech's King grows into a giant robot.
+4. **Your deck grows as you play.** Every match wins you cards: 3 for a win, 1 for a loss.
+5. **Short matches.** About 8 to 11 turns each. A match fits in a couple of weeks of casual play, or under an hour if
+   you both play at once.
+
+## Winning: kill the King
+
+Each side wins differently (Dustin, Dec 23: "on average killing the king, but maybe different things have different
+win conditions, like aliens share hivemind and don't have a king"):
+
+| Faction | What you protect | The twist |
+|---|---|---|
+| **Bloodbath** | **Kyros the Red**, King (12 HP, ATK 2) | A fighting King. Units next to him get +1 ATK (Rally), and he grows with every kill. He wants to be on the front line, which is exactly where he can die. |
+| **Farsiders** | **The Hivemind**: three Synapses (10 HP each, Regen 1) across their back row | No King to snipe. You have to destroy every Synapse, and each one that falls gives the whole swarm +1 ATK. They can grow new Synapses from cards. |
+| **Mech** | **The Colossus Core**, King (10 HP to start) | Their King grows into the Colossus as its four parts dock. Weak early, terrifying late. |
+
+**Siege clock:** from your 10th turn, your King (or every Synapse) crumbles at the start of each turn, 1 more each
+time, so a stalled match still ends.
+
+## The Colossus (Mech's Exodia)
+
+One powerful mech instead of many little attacks (Dustin: "power rangers zord / voltron style... the exodia type
+character"). An original design: no lions, no rangers.
+
+1. The Core starts on the board as Mech's King: a cockpit with 10 HP and a weak punch.
+2. Four part cards, one copy each: **Strider Legs**, **Reactor Hull**, **Drill Arm**, **Cannon Arm**. Each arrives as
+   a vehicle in your Wall row and fights on its own (a walker, a bunker, a drill tank, artillery).
+3. A part next to the Core can **dock** on a later turn: it flies in and bolts on.
+   - Legs: +4 HP, the Colossus strides (March 2)
+   - Hull: +5 HP, Armor 1
+   - Drill Arm: +2 ATK, Sweep (hits everything next to it), Breaker
+   - Cannon Arm: +2 ATK, and it can also Shoot 3
+4. **All four docked: the Colossus.** It gets its own art, +1 ATK and +2 HP, and a **Titan Beam** that hits any enemy
+   within 4, over anything. Fully built it's about 6 ATK, 21 HP, Armor 1.
+
+The counterplay is the point: you see the parts arrive and have a turn to shoot them down before they dock, or you
+rush the Core before it grows. Unlockable upgrades: Jump Thrusters (the Colossus flies) and Hardened Plating (+5 HP).
 
 ## The board
 
 ```
         lane 1   2     3     4     5
-row 0   [ enemy KEEP row ]   enemy Special units        their Keep (15 HP) is past this edge
-row 1   [ enemy WALL row ]   enemy Defense + workshop
-row 2   [ enemy FRONT row ]  enemy Attack units
+row 0   [ enemy KEEP row ]   their King or Synapses, Special units
+row 1   [ enemy WALL row ]   their Defense, workshop, Colossus parts
+row 2   [ enemy FRONT row ]  their Attack units
 row 3   [   THE FIELD   ]    no-man's-land, 2 Relics (lanes 2 and 4)
 row 4   [ your FRONT row ]   your Attack units
 row 5   [ your WALL row  ]   your Defense units, towers and contraptions
-row 6   [ your KEEP row  ]   your Special units           your Keep (15 HP) is past this edge
+row 6   [ your KEEP row  ]   your King or Synapses, Special units
 ```
 
 5 lanes by 7 rows, 35 tiles: big enough for flanking, small enough for a phone.
-
-**Win:** bring the enemy Keep from 15 to 0 (the second player's Keep starts at 17).
-
-**Breach:** a unit in the enemy's Keep row can Breach instead of attacking: it charges off the board into their
-Keep for double its ATK (Breakers triple), then goes back to your discard pile, so you'll draw it again. So defense
-means stopping attackers before they get there: a unit two rows from your Keep is a threat, like check in chess.
-A Battering Ram contraption (ATK 3, Breaker) that gets through deals 9, more than half a Keep.
-
-**Keep guns:** at the end of your turn, the enemy Keep deals 1 damage to each of your units in its Keep row.
-
-**Relics:** holding a Relic (having a unit on it when your turn starts) gives +1 Command. Fighting over the middle
-keeps players from just turtling.
-
-**Siege clock:** from your 10th turn, your Keep crumbles at the start of each turn (1, then 2, then 3...), so a stalled
-match still ends.
+**Relics:** holding one (a unit on it when your turn starts) gives +1 Command.
 
 ## A turn
 
@@ -57,27 +77,24 @@ match still ends.
    The leader power charges by 1 (it's ready at 3).
 2. **Play and command, in any order:**
    - Play cards by paying their Command cost. Units go in their row: Attack in the Front row, Defense in the Wall
-     row, Special in the Keep row. Frames go in the Wall row. Parts bolt onto your contraptions. Tactics do what they say.
+     row, Special in the Keep row. Frames and Colossus parts go in the Wall row. Parts bolt onto contraptions.
    - New units can't act until your next turn (unless they're Swift).
-   - Each unit can **move**, then **attack**, once a turn.
-   - Use your leader power if it's charged.
-   - Undo anything until you end the turn.
-3. **End:** keep 1 card for next turn if you like (the reserve); the rest go to your discard pile. Then the enemy's
-   defenses react: their **Sentries fire** at your units in range, and their Keep guns fire.
+   - Each unit can **move**, then **attack**, once a turn. Colossus parts can dock instead.
+   - Use your leader power if it's charged. Undo anything until you end the turn.
+3. **End:** keep 1 card for next turn if you like; the rest go to your discard pile. Then the enemy's
+   **Sentries fire** at your units in range.
 4. The turn goes to your friend, who watches it as a replay.
 
-The second player gets +1 Command on their first two turns, and their Keep starts at 17 HP instead of 15.
+The second player gets +1 Command on their first two turns, and their King (or each Synapse) +1 HP.
 
 ## Card types
 
 | Type | Colour | Goes in | What it's for |
 |---|---|---|---|
-| **Attack** | red | your Front row | moves forward, fights, breaches |
+| **Attack** | red | your Front row | moves forward, fights |
 | **Defense** | blue | your Wall row | walls, guards and Sentry towers that fire on their own |
 | **Special** | purple | your Keep row (units) or anywhere (tactics) | gods, tricks, spells, one-shot effects |
-| **Workshop** | bronze | Wall row (frames) or onto a frame (parts) | contraptions |
-
-You asked for attack, defence and special. I added Workshop as a fourth so the contraption pieces have their own colour.
+| **Workshop** | bronze | Wall row (frames, Colossus parts) or onto a frame | contraptions and the Colossus |
 
 ### How pieces move (the chess part)
 
@@ -95,163 +112,100 @@ You asked for attack, defence and special. I added Workshop as a fourth so the c
 |---|---|
 | Melee | an enemy next to it (8 directions) |
 | Shoot N | the first unit in a straight line, up to N tiles |
-| Lob N | any enemy 2 to N tiles away, over anything. **Siege**: can hit the Keep from N rows out |
+| Lob N | any enemy 2 to N tiles away, over anything |
 | Sweep | every adjacent enemy at once |
 | Pierce N | every enemy in a straight line, up to N tiles |
 | Zap N | any enemy within N tiles, over anything |
+| Titan Beam | the finished Colossus: any enemy within 4 |
 
-Damage is just ATK minus the target's Armor (always at least 1). There's no counterattack.
+Damage is ATK minus the target's Armor (always at least 1). There's no counterattack.
 
-## Contraptions (the Besiege part)
+## Contraptions (the Besiege part, every faction)
 
-1. Play a **Frame** in your Wall row. It's a 4-HP box with sockets: Weapon, Drive, Armor.
-2. Bolt **Parts** onto it over the next turns:
-   - **Weapon:** Battering Ram (Melee 3, Breaker), Catapult (Lob 3, Siege), Ballista (Shoot 3), Greek Fire (Pierce 2), Rocket Pod...
-   - **Drive:** Wheels (March 1), Tank Treads (March 1, +2 HP), Skitter Legs (Step 2)
-   - **Armor:** Iron Plating (+3 HP), Reactor Core (+1 ATK, +1 move)
-3. What it becomes depends on what you bolted on:
-   - **No drive + a weapon = a tower.** It's a Sentry and fires on its own at the end of your friend's turn.
-   - **Drive + weapon = a siege engine.** You drive it and fire it on your turn like any unit.
-   - **No weapon = a wall.** Bolt wheels onto your tower later and it rolls forward.
+Play a **Frame** in your Wall row, then bolt **Parts** onto it over the next turns. A weapon with no drive is a
+Sentry tower; add a drive and it's a siege engine you control; no weapon means a wall. When it's destroyed the frame
+and every part go back to your discard pile. Faction frames: the Trojan Horse (Bloodbath: wheels built in, deploy
+your Attack units next to it), the Brood Pod (Farsiders: heals itself), the Mk II Chassis (Mech: two Armor sockets).
+Shared unlockables include the Hot Air Balloon (Fly 2), the Trebuchet (Lob 4) and the Bomb Cart, which explodes
+when destroyed.
 
-When it's destroyed, the frame and every part go back to your discard pile, so you'll draw them again.
+## Deck building and rewards
 
-Faction frames: the **Trojan Horse** (Bloodbath, wheels built in, Attack units can deploy next to it wherever it
-rolls), the **Brood Pod** (Farsiders, heals itself), and the **Mk II Chassis** (Mech, 5 HP and two Armor sockets).
+- Each faction has a 20-card starter deck. You own those cards from the start.
+- **Every match against the bot or a friend wins you cards from the faction you played: 3 for a win, 1 for a loss**
+  (Dustin's numbers). New cards come up more often than copies; rares and legendaries less often.
+- **Your decks:** build a 20-card deck per faction from your collection: your faction's cards plus the shared
+  Workshop cards. Up to 3 copies of a Common, 2 of a Rare, 1 of a Legendary.
+- Your deck travels in the match link, so your friend's game plays it exactly.
+- 78 different cards to collect: 49 are in the starter decks, and 29 are won by playing (8 Bloodbath, 7 Farsiders,
+  9 Mech, 5 Workshop).
 
-## The factions
+### What each faction is good and bad at
 
-### Bloodbath (gods and heroes of Greek myth)
-Crimson and bronze. Hits hard, gets stronger by killing, and calls on the gods. Weak defense: it wants to end it early.
-Leader **Kyros the Red**, power **Thunderbolt**: 3 damage to any enemy.
+| | Strengths | Weaknesses |
+|---|---|---|
+| **Bloodbath** | hardest hitters, fast jumpers and fliers, Kyros rallies them, gods (Zeus, Medusa) | weak walls; the King has to be near the fight to help |
+| **Farsiders** | no single target, swarms, teleporting, mind control, poison | units die to anything; Synapses can't move |
+| **Mech** | the Colossus, the best turrets and walls, armor | slow, few attackers, the Core is fragile early |
 
-| Card | Type | Cost | ATK/HP | Moves / attacks | Ability |
-|---|---|---|---|---|---|
-| Spartan Raider ×3 | Attack | 2 | 2/3 | March 2 / Melee | Bloodlust: +1 ATK each time it destroys an enemy |
-| Harpy | Attack | 2 | 2/2 | Fly 2 / Melee | |
-| Outrider ×2 | Attack | 3 | 3/3 | Leap / Melee | a horseman: moves like a chess knight |
-| Minotaur | Attack | 5 | 4/6 | March 1 / Sweep | Breaker |
-| Hoplite ×2 | Defense | 2 | 1/5 | Step / Melee | Phalanx: Armor 1 while next to another Defense unit |
-| Bronze Archer ×2 | Defense | 2 | 2/3 | Fixed / Shoot 3 | Sentry |
-| Zeus, Stormfather | Special | 6 | 0/6 | Fixed | End of your turn: lightning hits the enemy with the most ATK for 2 |
-| Ares' Fury | Special | 2 | | tactic | Your Attack units get +2 ATK this turn |
-| Athena's Aegis | Special | 1 | | tactic | A unit gets a Shield (blocks the next hit) |
-| Blood Offering | Special | 0 | | tactic | Destroy one of your units; gain its cost in Command |
-| Trojan Horse | Workshop | 3 | 7 HP | March 1 built in | Weapon + Armor sockets. Deploy Point |
-| Greek Fire Siphon | Workshop | 2 | weapon | Pierce 2, ATK 2 | |
-| + Siege Frame, Wheels, Battering Ram | Workshop | | | | |
+## Cards
 
-### Farsiders (aliens from the far side)
-Teal and violet. Weak one-on-one, but there are always more of them, and they ignore the rules of space:
-teleporting, phasing through walls, and taking over your units. Leader **The Far Voice**, power **Hive Call**: two
-Skitterlings appear in your Front row, ready to act.
+The full list with stats is in `src/cards.js`; the game shows every card in **Your decks**. Highlights:
 
-| Card | Type | Cost | ATK/HP | Moves / attacks | Ability |
-|---|---|---|---|---|---|
-| Skitterling ×3 | Attack | 2 | 1/1 | March 3 / Melee | Swarm: brings a second Skitterling with it |
-| Void Stalker ×2 | Attack | 3 | 3/3 | March 2 / Melee | Phase: moves through units |
-| Ripper Drone | Attack | 2 | 2/2 | Fly 2 / Melee | |
-| Gravity Lancer | Attack | 3 | 2/3 | March 1 / Shoot 3 | Pull: drags its target a tile closer |
-| Brood Mother | Attack | 4 | 1/5 | Step / Melee | Start of your turn: hatches a Skitterling next to her |
-| Spore Turret ×2 | Defense | 2 | 1/3 | Fixed / Shoot 2 | Sentry. Poison: the target takes 1 at the start of its next 2 turns |
-| Psi Barrier | Defense | 2 | 0/6 | Fixed | Regen 2 |
-| Hive Node | Defense | 3 | 0/4 | Fixed | +1 Command each turn |
-| Mind Hijack | Special | 3 | | tactic | Control an enemy Attack unit (cost 3 or less) until the end of your turn |
-| Abduction Beam | Special | 3 | | tactic | Remove an enemy unit with 3 HP or less |
-| Blink | Special | 1 | | tactic | Teleport one of your units up to 3 tiles |
-| Mutagen | Special | 1 | | tactic | A unit gets +1 ATK and +2 HP for good |
-| Brood Pod | Workshop | 2 | 4 HP | frame | Regen 1 |
-| Plasma Lance | Workshop | 2 | weapon | Pierce 3, ATK 2 | |
-| Skitter Legs | Workshop | 1 | drive | Step 2 | |
-| + Iron Plating | Workshop | | | | |
+- **Bloodbath:** Spartan Raider, Harpy, Outrider (moves like a chess knight), Minotaur, Hoplite, Bronze Archer, Zeus,
+  Ares' Fury, Athena's Aegis, Blood Offering, Trojan Horse, Greek Fire. To unlock: Myrmidon Veteran, Pegasus Knight,
+  Cyclops, Medusa (turns the closest enemy to stone each turn), Winged Sandals, Shield Wall, Amazon Huntress, Oracle.
+- **Farsiders:** Skitterling (comes in pairs), Void Stalker, Ripper Drone, Gravity Lancer, Brood Mother, Spore Turret,
+  Psi Barrier, Hive Node, Synapse, Mind Hijack, Abduction Beam, Blink, Mutagen, Brood Pod. To unlock: Broodling Swarm,
+  Psionic Ravager, Stasis Field, Acid Spitter, Neural Leech, Mothership, Hive Tyrant.
+- **Mech:** the four Colossus parts, Rivet Trooper, Scout Drone, Rocket Trooper, Gatling Turret, Tesla Pylon, Blast
+  Wall, Repair Drone, Overclock, EMP Blast, Foreman, Mk II Chassis. To unlock: Juggernaut, Missile Battery, Shield
+  Generator, Jump Thrusters, Hardened Plating, Nano Repair, Battle Drone, Siege Walker, Tank Treads.
 
-### Mech (war machines)
-Steel and hazard orange. Slow, armored and ranged, with the cheapest and strongest contraptions. Wins the long game.
-Leader **Unit Zero**, power **Rapid Assembly**: Workshop cards cost 0 this turn.
+## Playing
 
-| Card | Type | Cost | ATK/HP | Moves / attacks | Ability |
-|---|---|---|---|---|---|
-| Rivet Trooper ×2 | Attack | 2 | 2/3 | March 2 / Shoot 3 | Armor 1 |
-| Scout Drone | Attack | 1 | 1/2 | Fly 3 / Melee | Swift |
-| Rocket Trooper | Attack | 3 | 2/3 | March 1 / Lob 4 | Siege: shells the Keep from the middle of the field |
-| Juggernaut | Attack | 5 | 4/8 | March 1 / Melee | Armor 2, Breaker |
-| Gatling Turret ×2 | Defense | 3 | 2/4 | Fixed / Shoot 3 | Sentry |
-| Tesla Pylon | Defense | 3 | 2/4 | Fixed / Zap 2 | Sentry. Chain: 1 damage to enemies next to its target |
-| Blast Wall | Defense | 1 | 0/6 | Fixed | Armor 1 |
-| Repair Drone | Defense | 2 | 0/3 | Step | Start of your turn: heals 2 to each unit next to it |
-| Overclock | Special | 1 | | tactic | A unit can act again this turn, taking 1 damage |
-| EMP Blast | Special | 2 | | tactic | Enemy units in one lane can't move, attack or fire until your next turn |
-| Foreman | Special | 2 | 0/3 | Fixed | Your Workshop cards cost 1 less |
-| Mk II Chassis ×2 | Workshop | 1 | 5 HP | frame | Weapon, Drive and two Armor sockets |
-| Tank Treads | Workshop | 2 | drive | March 1, +2 HP | |
-| Rocket Pod | Workshop | 2 | weapon | Lob 3, ATK 3, Siege | |
-| Reactor Core | Workshop | 2 | armor | +1 ATK, +1 move | |
-| + Wheels, Ballista | Workshop | | | | |
-
-**Shared Workshop cards:** Siege Frame (1, 4 HP), Wheels (1, March 1), Catapult (2, Lob 3 ATK 2 Siege),
-Battering Ram (1, Melee ATK 3 Breaker), Ballista (2, Shoot 3 ATK 3), Iron Plating (1, +3 HP).
-
-Each demo deck is a fixed 20 cards. When the deck runs out, the discard pile is shuffled back in.
-
-## Playing with friends (async)
-
-**In the demo: turn links, no server.** When you end your turn, the game gives you a link with the whole match
-packed into it. Text or Discord it to your friend. They open it, watch your turn play back, take theirs, and send a
-new link back. Your matches are saved in the browser, so the home screen lists them with whose turn it is.
-
-- The first link you send is the invite: your friend picks their faction when they open it.
-- The match is rebuilt from the list of moves, so both sides always see the same board.
-- No accounts and nothing to host except the page itself (ghostdevdust.com).
-- Limits: a friend could technically read your draw order out of the link. That's fine among friends. The server
-  version fixes it.
-
-**Later: a small match server** (a Cloudflare Worker with a Durable Object per match, like the other game servers
-you've made). Then a match has one link, nothing is passed back and forth, and you'd get a "your turn" ping
-(Discord webhook or email). The server would hold the shuffle seed so nobody can peek. It needs a deploy, so it's
-your call.
-
-Also in the demo: **vs Bot** (solo practice against a simple AI) and **hot-seat** (pass the device).
-
-## What's in the demo
-
-- The full ruleset above, with all 3 factions and their 20-card decks, contraptions and leader powers.
-- A browser game that works on phones and desktops, with painted card art from local Stable Diffusion.
-- Modes: vs Bot, hot-seat, and friends by link.
-- A replay of the other player's turn, undo within your turn, and a preview of which of your units the enemy
-  Sentries will hit when you end the turn.
-- A rules engine that can be tested in Node (the same code later runs on the match server), plus a bot-vs-bot
-  simulator for balancing.
+- **Play the bot:** Easy, **Medium (the default)** or Hard.
+  - Easy makes mistakes and sometimes ends its turn early.
+  - Medium plays sensibly and keeps attackers away from its King.
+  - Hard works out exactly what can reach its King next turn, hunts yours, and plays a veteran deck with unlockable
+    cards.
+- **Pass and play:** two people, one screen.
+- **Play a friend:** turn links, no server. When you end your turn, the game gives you a link with the whole match
+  packed in. Text it to your friend; they open it, watch your turn, play theirs and send one back. Matches are listed
+  on the main menu with whose turn it is.
+- **Later: a match server** (a Cloudflare Worker with a Durable Object per match) for one link per match and "your
+  turn" pings. It also hides the shuffle seed so nobody can peek at draws. It needs a deploy, so it's Dustin's call.
 
 ## Tuning so far (bot against bot)
 
-The bot plays every faction pairing thousands of times (`node tools/sim.mjs 40`). What that changed:
+The bots play every faction pairing hundreds of times (`node tools/sim.mjs 16`).
 
-- **Breaching.** At first a unit had to survive a whole enemy turn in the Keep row before it could breach. Almost
-  nothing got through, and every game ran to the siege clock (14 rounds). Now a unit can breach the moment it
-  arrives, for double its ATK, and the Keep has 15 HP: games average 9.5 rounds.
-- **Going first** won 65% of games. The second player now gets +1 Command on their first two turns and 2 extra
-  Keep HP: 47% / 53%.
-- **Factions.** Skitterlings at 1 Command (two bodies for 1) made Farsiders too strong, and Mech's slow troopers
-  never arrived. After Skitterling 1 → 2, Rivet Trooper March 1 → 2 and Shoot 3, Rocket Trooper Lob 4, Juggernaut
-  6 → 5 and Void Stalker 3/2 → 3/3, each faction wins 48–51% of its games.
-- The bot is a stand-in for people. It undervalues tricks (it never uses Blood Offering), so real games will play
-  differently. The numbers are a starting point for playtesting.
+- **First version (Keep with HP, breaching):** every game ran to the turn limit until breaching was allowed the moment
+  a unit arrived. Replaced on Dec 23 by the King rules above.
+- **Kings:** Kyros started at 12 HP and Bloodbath won 15 of 16 against Farsiders. Then Mech, once its bot learned to
+  stage parts next to the Core, completed the Colossus in 39 of 40 games and won everything. Fixes:
+  - Colossus parts must arrive as vehicles and dock on a later turn, so there's a window to stop them.
+  - The Titan Beam reaches 4 tiles instead of the whole board.
+  - The Core starts at 10 HP, Skitterlings cost 1, and Synapses have 10 HP.
+- **Where it landed (288 games):** Bloodbath wins 52%, Farsiders 53%, Mech 45%. First and second player win 47% and
+  53%. The Colossus gets finished in about 60% of Mech games. Games average about 11 rounds.
+- **Bot levels:** Medium beats Easy 86% of the time, Hard beats Medium about 58%.
+- **Still to watch:** the siege clock decides about a third of bot games, because the bots are cautious. People
+  should attack more, but if your matches drag, start the clock earlier.
 
-## Roadmap after the demo
+## Roadmap
 
-1. **Playtest** with a friend or two and tune the numbers (the simulator helps).
-2. **Deck building:** a bigger pool per faction (around 30 cards), build a 20-card deck, pick one of 2 leaders
-   per faction. These are the different builds within a faction, like Gwent's.
-3. **Match server** for one-link matches and turn notifications.
-4. **More Besiege:** a bigger workshop grid where part placement matters (front ram, side armor, top weapon),
-   contraptions that carry units, and parts that break off when hit.
+1. **Playtest** against the bot and with a friend or two; tune numbers with the simulator.
+2. **Match server** for one-link matches and turn notifications.
+3. **More Besiege:** a bigger workshop grid where part placement matters, parts that break off when hit, a Colossus
+   that sheds parts as it takes damage.
+4. **Leaders to choose:** two leaders per faction with different powers (Gwent-style), unlocked like cards.
 5. **Board variety:** maps with rivers, hills (+1 range) and walls already in place.
-6. **Juice:** better animations, sound, unit voice lines, a short tutorial match.
+6. **Juice:** better animations, sound, voice lines, a short tutorial match.
 
-## Open questions for you
+## Open questions
 
-- Is a Keep with HP the right win condition, or do you want something more like chess (kill the enemy leader)
-  or Gwent (win 2 of 3 rounds)?
-- Should contraptions be the core of every faction, or mainly Mech's thing?
-- Fixed decks for now, or is deck building what makes it fun for you?
-- Match length: does about 10 turns each sound right for how often your group plays?
+- Is 3 cards for a win and 1 for a loss the right pace? There are 29 cards to win, and extra copies count too, so
+  seeing everything takes roughly 15–20 matches per faction.
+- Should a fully built Colossus be an instant win (true Exodia) or just very strong, as now?
+- Do you want leaders to pick between, or is one per faction enough?

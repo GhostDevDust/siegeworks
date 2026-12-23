@@ -7,11 +7,11 @@ const pack = (a) => {
   switch (a.t) {
     case 'play': return a.r2 != null ? ['p', a.i, a.r, a.c, a.r2, a.c2] : a.r != null ? ['p', a.i, a.r, a.c] : ['p', a.i];
     case 'move': return ['m', a.u, a.r, a.c];
-    case 'attack': return a.keep ? ['k', a.u] : ['a', a.u, a.r, a.c];
-    case 'breach': return ['b', a.u];
+    case 'attack': return ['a', a.u, a.r, a.c];
+    case 'dock': return ['d', a.u];
     case 'leader': return a.r != null ? ['l', a.r, a.c] : ['l'];
     case 'end': return ['e', a.keep ?? -1];
-    case 'join': return ['j', a.faction, a.name || ''];
+    case 'join': return a.deck ? ['j', a.faction, a.name || '', a.deck] : ['j', a.faction, a.name || ''];
   }
   throw new Error('Unknown action ' + a.t);
 };
@@ -19,21 +19,21 @@ const unpack = (x) => {
   switch (x[0]) {
     case 'p': return x.length >= 6 ? { t: 'play', i: x[1], r: x[2], c: x[3], r2: x[4], c2: x[5] } : x.length >= 4 ? { t: 'play', i: x[1], r: x[2], c: x[3] } : { t: 'play', i: x[1] };
     case 'm': return { t: 'move', u: x[1], r: x[2], c: x[3] };
-    case 'k': return { t: 'attack', u: x[1], keep: 1 };
     case 'a': return { t: 'attack', u: x[1], r: x[2], c: x[3] };
-    case 'b': return { t: 'breach', u: x[1] };
+    case 'd': return { t: 'dock', u: x[1] };
     case 'l': return x.length >= 3 ? { t: 'leader', r: x[1], c: x[2] } : { t: 'leader' };
     case 'e': return { t: 'end', keep: x[1] };
-    case 'j': return { t: 'join', faction: x[1], name: x[2] };
+    case 'j': return x[3] ? { t: 'join', faction: x[1], name: x[2], deck: x[3] } : { t: 'join', faction: x[1], name: x[2] };
   }
   throw new Error('Bad action in link');
 };
 
-export function newRecord({ seed, faction, name }) {
-  return { v: 1, id: Math.random().toString(36).slice(2, 10), seed, f0: faction, n0: name || 'Player 1', turns: [] };
+// v2 = the King rules. A v1 link (the first demo, with Keeps) can't be replayed on these rules.
+export function newRecord({ seed, faction, name, deck }) {
+  return { v: 2, id: Math.random().toString(36).slice(2, 10), seed, f0: faction, n0: name || 'Player 1', d0: deck || null, turns: [] };
 }
 
-export const setupOf = (rec) => ({ seed: rec.seed, factions: [rec.f0, null], names: [rec.n0] });
+export const setupOf = (rec) => ({ seed: rec.seed, factions: [rec.f0, null], names: [rec.n0], decks: [rec.d0 || null, null] });
 
 // Rebuild the board from a record. upTo = how many turns to replay (default all)
 export function rebuild(rec, upTo = rec.turns.length) {
@@ -54,7 +54,8 @@ export async function encode(rec) {
 export async function decode(str) {
   const json = new TextDecoder().decode(await pipe(unb64(str), new DecompressionStream('deflate-raw')));
   const raw = JSON.parse(json);
-  if (raw.v !== 1 || !Array.isArray(raw.turns)) throw new Error('Not a Siegeworks match');
+  if (raw.v === 1) throw new Error('This match was made with an older version of the game');
+  if (raw.v !== 2 || !Array.isArray(raw.turns)) throw new Error('Not a Siegeworks match');
   return { ...raw, turns: raw.turns.map((t) => t.map(unpack)) };
 }
 
@@ -64,8 +65,11 @@ export async function linkFor(rec, base = location.href.split('#')[0]) {
 
 // ---------- matches saved in this browser ----------
 const KEY = 'siegeworks:matches';
-export function savedMatches() {
-  try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
+export function savedMatches() { // matches from the first demo (v1, Keep rules) can't be replayed any more
+  let all;
+  try { all = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
+  for (const [id, m] of Object.entries(all)) if (!m.rec || m.rec.v !== 2) delete all[id];
+  return all;
 }
 export function saveMatch(rec, seat, extra = {}) {
   const all = savedMatches();

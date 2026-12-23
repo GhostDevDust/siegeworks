@@ -1,16 +1,19 @@
 // Siegeworks in the browser: menus, the board, input, animations, and the three ways to play
 // (the bot, pass and play, and a friend by link).
-import { CARDS, FACTIONS } from './cards.js';
+import { CARDS, FACTIONS, COLOSSUS, DECKS, RARITY_MAX, RARITY_NAMES } from './cards.js';
 import * as E from './engine.js';
-import { botTurn } from './bot.js';
+import { botTurn, deckForLevel } from './bot.js';
 import * as L from './link.js';
-import { h, artUrl, leaderUrl, ICONS, cardEl, unitCardEl, leaderEl, keywordList, unitStatus } from './ui.js';
+import * as PF from './profile.js';
+import { h, artUrl, leaderUrl, unitArt, ICONS, cardEl, unitCardEl, leaderEl, keywordList, unitStatus } from './ui.js';
 import { sfx, unlock, isMuted, setMuted } from './sfx.js';
 
 const app = document.getElementById('app');
-const NAME_KEY = 'siegeworks:name';
+const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level';
+const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const G = {
   mode: null, s: null, view: 0, seat: 0, human: [true, true], rec: null, setup: null,
+  level: localStorage.getItem(LEVEL_KEY) || 'medium', matchKey: null, profile: PF.loadProfile(),
   undo: [], acts: [], sel: null, pinned: -1, busy: false, speed: 1, confirmEnd: false,
   el: null, tok: new Map(), names: {}, logLines: [], threats: true,
 };
@@ -28,8 +31,9 @@ window.__sw = {
   select(sel) { G.sel = sel; render(); },
   act: (a, o) => act(a, o),
   fast() { G.speed = 0.02; },
+  result() { showResult(); },
   // the bot's plan for whoever's turn it is, as a list of actions (the soak test plays them through the real UI)
-  plan: () => botTurn(E.clone(G.s)),
+  plan: () => botTurn(E.clone(G.s), { level: 'medium' }),
 };
 
 if (location.hash.startsWith('#m=')) openFromHash(); else showTitle();
@@ -48,6 +52,7 @@ function showTitle() {
       h('button.btn.primary', { onclick: () => showSetup('link') }, 'Play a friend', h('small', {}, 'Take your turn, send a link, they send one back')),
       h('button.btn', { onclick: () => showSetup('bot') }, 'Play the bot', h('small', {}, 'Practice against the computer')),
       h('button.btn', { onclick: () => showSetup('hotseat') }, 'Pass and play', h('small', {}, 'Two players on one screen')),
+      h('button.btn', { onclick: () => showDecks() }, 'Your decks', h('small', {}, (() => { const c = PF.collectionCount(G.profile); return `${c.have} of ${c.max} cards collected · win cards by playing`; })())),
       h('button.btn', { onclick: showRules }, 'How to play')),
     saved.length ? matchList(saved) : null,
     h('p.tagline', { style: { marginTop: '14px', fontSize: '12px' } }, 'A Ghost Dev Dust prototype')));
@@ -105,7 +110,11 @@ function showSetup(mode) {
         h('div.seat-label', { style: { marginTop: '14px' } }, 'Your faction'), factionGrid(st.a, (f) => { st.a = f; st.b = 'friend'; draw(); })));
     } else if (mode === 'bot') {
       parts.push(h('div.panel', {}, h('div.seat-label', {}, 'Your faction'), factionGrid(st.a, (f) => { st.a = f; draw(); })));
-      parts.push(h('div.panel', {}, h('div.seat-label', {}, 'The bot plays'), factionChips(st.b, (f) => { st.b = f; draw(); }, true)));
+      parts.push(h('div.panel', {}, h('div.seat-label', {}, 'The bot plays'), factionChips(st.b, (f) => { st.b = f; draw(); }, true),
+        h('div.seat-label', { style: { marginTop: '14px' } }, 'Difficulty'),
+        h('div.chips', {}, Object.entries(LEVELS).map(([k, name]) => h('button.chip.random' + (G.level === k ? '.on' : ''), { onclick: () => { G.level = k; localStorage.setItem(LEVEL_KEY, k); draw(); } }, name))),
+        h('p', { style: { color: 'var(--muted)', fontSize: '13px', margin: '8px 0 0' } },
+          G.level === 'easy' ? 'Easy: makes mistakes and sometimes ends its turn early.' : G.level === 'hard' ? 'Hard: hunts your King, guards its own, and brings cards you haven’t unlocked yet.' : 'Medium: plays sensibly and protects its King.')));
     } else {
       parts.push(h('div.panel', {}, h('div.row', {}, h('span.seat-label', {}, 'Player 1 (goes first)'), nameIn('nameA', 'Player 1')), factionGrid(st.a, (f) => { st.a = f; draw(); })));
       parts.push(h('div.panel', {}, h('div.row', {}, h('span.seat-label', {}, 'Player 2'), nameIn('nameB', 'Player 2')), factionChips(st.b, (f) => { st.b = f; draw(); })));
@@ -121,13 +130,14 @@ function showSetup(mode) {
     if (st.nameA) localStorage.setItem(NAME_KEY, st.nameA.trim());
     const seed = (Math.random() * 2 ** 31) | 0;
     if (mode === 'link') {
-      const rec = L.newRecord({ seed, faction: st.a, name: st.nameA.trim() || 'Player 1' });
+      const rec = L.newRecord({ seed, faction: st.a, name: st.nameA.trim() || 'Player 1', deck: PF.deckFor(G.profile, st.a) });
       L.saveMatch(rec, 0, { seen: 0 });
       startLink(rec, 0);
     } else {
       const b = st.b === 'random' ? ['bb', 'fs', 'mc'][Math.floor(Math.random() * 3)] : st.b;
       const names = mode === 'bot' ? [st.nameA.trim() || 'You', `${FACTIONS[b].name} bot`] : [st.nameA.trim() || 'Player 1', st.nameB.trim() || 'Player 2'];
-      startLocal({ mode, factions: [st.a, b], names, seed });
+      const decks = mode === 'bot' ? [PF.deckFor(G.profile, st.a), deckForLevel(G.level, b)] : [null, null];
+      startLocal({ mode, factions: [st.a, b], names, seed, decks, level: G.level });
     }
   };
   draw();
@@ -149,15 +159,16 @@ function showJoin(rec) {
       h('button.btn.primary', { disabled: !st.f, onclick: () => {
         const name = st.name.trim() || 'Player 2';
         localStorage.setItem(NAME_KEY, name);
-        startLink(rec, 1, { join: { t: 'join', faction: st.f, name } });
+        startLink(rec, 1, { join: { t: 'join', faction: st.f, name, deck: PF.deckFor(G.profile, st.f) } });
       } }, st.f ? 'Join and take my turn' : 'Pick a faction'))));
   draw();
 }
 
 // ================= starting games =================
-function startLocal({ mode, factions, names, seed }) {
-  G.mode = mode; G.setup = { mode, factions, names };
-  G.s = E.newGame({ seed, factions, names });
+function startLocal({ mode, factions, names, seed, decks = [null, null], level = G.level }) {
+  G.mode = mode; G.setup = { mode, factions, names, decks, level };
+  G.level = level; G.matchKey = 'b' + seed;
+  G.s = E.newGame({ seed, factions, names, decks });
   G.human = mode === 'bot' ? [true, false] : [true, true];
   G.view = 0; G.seat = 0; G.rec = null;
   beginGame();
@@ -165,7 +176,7 @@ function startLocal({ mode, factions, names, seed }) {
 }
 
 async function startLink(rec, seat, { join } = {}) {
-  G.mode = 'link'; G.rec = rec; G.seat = seat; G.view = seat; G.human = [true, true]; G.setup = null;
+  G.mode = 'link'; G.rec = rec; G.seat = seat; G.view = seat; G.human = [true, true]; G.setup = null; G.matchKey = 'l' + rec.id;
   const saved = L.savedMatches()[rec.id];
   const seen = saved?.seen ?? 0;
   const n = rec.turns.length;
@@ -184,9 +195,9 @@ async function startLink(rec, seat, { join } = {}) {
   L.saveMatch(rec, seat, { seen: n });
   if (replayLast) {
     const opp = G.s.players[1 - seat].name || 'Your friend';
+    G.busy = true; render(); // nothing to touch until their turn has played back
     banner(`${opp}'s turn`);
     await wait(900);
-    G.busy = true;
     const skip = skipButton();
     for (const a of rec.turns[n - 1]) {
       const ev = E.apply(G.s, a);
@@ -209,7 +220,7 @@ function openSaved(m) {
 
 async function openFromHash() {
   let rec;
-  try { rec = await L.decode(location.hash.slice(3)); } catch { showTitle(); toast("That match link didn't open. Ask for a fresh one."); return; }
+  try { rec = await L.decode(location.hash.slice(3)); } catch (err) { showTitle(); toast(/older version/.test(err.message) ? 'That match is from the first version of the game (with Keeps). Start a new one.' : "That match link didn't open. Ask for a fresh one."); return; }
   const saved = L.savedMatches()[rec.id];
   if (saved && saved.rec.turns.length > rec.turns.length) rec = saved.rec; // this device has a newer copy
   let s;
@@ -245,7 +256,7 @@ function buildGame() {
   const el = G.el = {
     board, tiles, tokens, fx, svg,
     oppWho: h('div.who'), oppPills: h('div.pills'),
-    enemyKeep: h('div.keepbar.enemy', { onclick: onEnemyKeep }), myKeep: h('div.keepbar.mine'),
+    enemyKeep: h('div.keepbar.enemy', { onclick: () => onLifeBar(1 - G.view) }), myKeep: h('div.keepbar.mine', { onclick: () => onLifeBar(G.view) }),
     strip: h('div.strip-info', { onclick: openInfoModal }), info: h('div.info'), log: h('div.log'),
     leader: h('button.leaderbtn', { onclick: onLeader }), cmd: h('div.cmd'),
     undo: h('button.btn.small', { onclick: undo }, 'Undo'), end: h('button.btn.endturn', { onclick: onEnd }, 'End turn'),
@@ -270,7 +281,6 @@ function layout() {
 const toScreen = (r, c) => (G.view === 0 ? [r, c] : [E.H - 1 - r, E.W - 1 - c]);
 const fromScreen = (sr, sc) => (G.view === 0 ? [sr, sc] : [E.H - 1 - sr, E.W - 1 - sc]);
 const center = (r, c) => { const [sr, sc] = toScreen(r, c); return { x: sc * T + T / 2, y: sr * T + T / 2 }; };
-const keepPoint = (p) => ({ x: 2.5 * T, y: p === G.view ? E.H * T + 22 : -22 });
 const has = (list, r, c) => list.some((t) => (Array.isArray(t) ? t[0] === r && t[1] === c : t.r === r && t.c === c));
 const myTurn = () => G.s && !G.busy && !G.s.over && !G.s.awaitingJoin && G.human[G.s.active] && G.s.active === G.view && (G.mode !== 'link' || G.s.active === G.seat);
 const nameOf = (p) => G.s.players[p].name;
@@ -291,15 +301,9 @@ function render() {
     h('span.pill', { title: 'Their deck / discard pile' }, 'Deck ', h('b', {}, Q.deck.length), ' / ', Q.discard.length),
     h('span.pill', { title: 'Their leader power charges' }, 'Power ', h('b', {}, `${Q.charge}/${E.CHARGE}`)));
   // the Keeps
-  const keepBar = (bar, p) => {
-    const K = s.players[p], low = K.keep <= 6;
-    bar.replaceChildren(h('span.lbl', {}, p === me ? 'Your Keep' : K.joined ? `${K.name}'s Keep` : 'Their Keep'), h('span.hp' + (low ? '.low' : ''), {}, `${K.keep} HP`));
-  };
-  keepBar(G.el.enemyKeep, foe); keepBar(G.el.myKeep, me);
-  G.el.enemyKeep.classList.remove('target');
+  lifeBar(G.el.enemyKeep, foe); lifeBar(G.el.myKeep, me);
   // what's selected
   const hl = highlights();
-  if (hl.keep) { G.el.enemyKeep.classList.add('target'); G.el.enemyKeep.append(h('span.cta', {}, hl.keep)); }
   // tiles
   for (const t of G.el.tiles) {
     const sr = +t.dataset.sr, sc = +t.dataset.sc, [r, c] = fromScreen(sr, sc);
@@ -312,6 +316,7 @@ function render() {
     if (hl.blink.has(k)) cls += ' blink';
     if (hl.lane.has(k)) cls += ' lane';
     if (hl.range.has(k)) cls += ' range';
+    if (hl.dock.has(k)) cls += ' dock';
     t.className = cls;
     t.style.left = sc * T + 'px'; t.style.top = sr * T + 'px';
     t.style.setProperty('--hl', hl.color);
@@ -335,6 +340,24 @@ function render() {
   renderLog();
 }
 
+// What you lose with, shown above and below the board: the King's health, or the Hivemind's Synapses
+function lifeBar(bar, p) {
+  const s = G.s, P = s.players[p], who = p === G.view ? 'Your' : P.joined ? `${P.name}'s` : 'Their';
+  const lives = E.lifePieces(s, p);
+  if (!P.joined) { bar.replaceChildren(h('span.lbl', {}, 'Waiting for your friend to join')); return; }
+  if (P.faction === 'fs') {
+    bar.replaceChildren(h('span.ic', { html: ICONS.hive }), h('span.lbl', {}, p === G.view ? 'Your Hivemind' : 'Hivemind'),
+      ...lives.map((u) => h('span.hp' + (E.hpOf(u) <= 3 ? '.low' : ''), { title: 'Synapse' }, `${E.hpOf(u)}`)), ...(lives.length ? [] : [h('span.hp.low', {}, 'gone')]));
+    return;
+  }
+  const k = lives[0];
+  if (!k) { bar.replaceChildren(h('span.lbl', {}, `${who} King has fallen`)); return; }
+  const name = k.docked ? (k.kw.colossus ? 'The Colossus' : 'Colossus Core') : CARDS[k.card].name;
+  const kids = [h('span.ic', { html: ICONS.crown }), h('span.lbl', {}, p === G.view ? `Your King: ${name}` : name), h('span.hp' + (E.hpOf(k) <= 4 ? '.low' : ''), {}, `${E.hpOf(k)}/${k.maxHp} HP`)];
+  if (k.docked && !k.kw.colossus) kids.push(h('span.parts', { title: 'Colossus parts docked' }, `parts ${COLOSSUS.filter((id) => k.docked.includes(id)).length}/4`));
+  bar.replaceChildren(...kids);
+}
+
 function placeTok(el, r, c) {
   const [sr, sc] = toScreen(r, c);
   el.style.transform = `translate(${sc * T}px, ${sr * T}px)`;
@@ -342,10 +365,10 @@ function placeTok(el, r, c) {
 
 function drawTok(el, u, threat) {
   const s = G.s, me = G.view, mine = u.owner === me;
-  const ready = myTurn() && u.owner === s.active && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canBreach(s, u));
-  const done = u.owner === s.active && !u.kw.sentry && !u.fresh && (u.attacked || (u.moved && !E.attackTargets(s, u).length && !E.canBreach(s, u)));
+  const ready = myTurn() && u.owner === s.active && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canDock(s, u));
+  const done = u.owner === s.active && !u.kw.sentry && !u.fresh && (u.attacked || (u.moved && !E.attackTargets(s, u).length && !E.canDock(s, u)));
   const sel = G.sel && (G.sel.uid === u.uid || (G.sel.kind === 'card2' && G.sel.r === u.r && G.sel.c === u.c));
-  el.className = `tok ${mine ? 'me' : 'foe'} ${u.kind}${ready ? ' ready' : ''}${done ? ' done' : ''}${sel ? ' sel' : ''}${E.isDisabled(s, u) ? ' disabled' : ''}`;
+  el.className = `tok ${mine ? 'me' : 'foe'} ${u.kind}${ready ? ' ready' : ''}${done ? ' done' : ''}${sel ? ' sel' : ''}${E.isDisabled(s, u) ? ' disabled' : ''}${u.kw.king ? ' king' : ''}${u.kw.synapse ? ' synapse' : ''}${u.docked ? ' core' : ''}${u.kw.colossus ? ' colossus' : ''}`;
   const icons = [];
   if (u.kw.sentry) icons.push(h('span.ic.sentry', { title: 'Sentry', html: ICONS.sentry }));
   if (u.shield) icons.push(h('span.ic.shield', { title: 'Shield', html: ICONS.shield }));
@@ -353,14 +376,17 @@ function drawTok(el, u, threat) {
   if (E.isDisabled(s, u)) icons.push(h('span.ic.emp', { title: 'EMP', html: ICONS.emp }));
   if (u.fresh && u.owner === s.active && !u.kw.sentry && (u.move.k !== 'none' || u.attack.k !== 'none')) icons.push(h('span.ic.zz', { title: 'Just arrived' }, 'z'));
   if (u.hijackFrom != null) icons.push(h('span.ic', { title: 'Mind-controlled' }, '?'));
-  const kids = [h('div.disc', { style: { backgroundImage: `url(${artUrl(u.card)})` } }), h('div.icons', {}, icons)];
-  if (u.attack.k !== 'none') kids.push(h('div.badge.atk', {}, E.atkOf(s, u)));
+  const kids = [h('div.disc', { style: { backgroundImage: `url(${unitArt(u)})` } }), h('div.icons', {}, icons)];
+  if (u.kw.king) kids.push(h('div.crown', { title: 'King', html: ICONS.crown }));
+  if (u.kw.synapse) kids.push(h('div.crown.hive', { title: 'Synapse', html: ICONS.hive }));
+  if (u.docked) kids.push(h('div.parts.coreparts', {}, COLOSSUS.map((id) => (u.docked.includes(id) ? h('i', { title: CARDS[id].name, style: { backgroundImage: `url(${artUrl(id)})` } }) : h('i.empty', { title: `${CARDS[id].name}: not docked yet` })))));
+  if (u.attack.k !== 'none' || u.attack2) kids.push(h('div.badge.atk', {}, E.atkOf(s, u)));
   kids.push(h('div.badge.hp' + (u.dmg > 0 ? '.hurt' : ''), {}, E.hpOf(u)));
   const arm = E.armorOf(s, u);
   if (arm) kids.push(h('div.badge.arm', { title: 'Armor' }, `◆${arm}`));
   if (u.kind === 'contraption') kids.push(h('div.parts', {}, u.parts.map((p, j) => (p ? h('i', { title: CARDS[p].name, style: { backgroundImage: `url(${artUrl(p)})` } }) : h('i.empty', { title: `Empty ${u.sockets[j]} socket` })))));
   if (threat) kids.push(h('div.threat', {}, threat.dies ? `−${threat.n} ✖` : `−${threat.n}`));
-  if (myTurn() && u.owner === s.active && E.canBreach(s, u)) kids.push(h('div.breachtag', {}, 'BREACH'));
+  if (myTurn() && u.owner === s.active && E.canDock(s, u)) kids.push(h('div.breachtag.docktag', {}, 'DOCK'));
   el.replaceChildren(...kids);
   el.dataset.uid = u.uid;
 }
@@ -372,7 +398,6 @@ function threatMap() {
   let src = null;
   for (const e of events) {
     if (e.e === 'attack') { src = e; if (e.how === 'sentry' && !e.keep) { const u = G.s.units.find((x) => x.uid === e.uid); if (u) lines.push([[u.r, u.c], [e.r, e.c]]); } }
-    if (e.e === 'keepgun') lines.push([null, [e.r, e.c], e.p]);
     if (e.e === 'zeus') lines.push([[...(() => { const z = G.s.units.find((x) => x.uid === e.uid); return z ? [z.r, z.c] : [e.r, e.c]; })()], [e.r, e.c], 'zeus']);
     if (e.e === 'damage') { const t = by.get(e.uid) || { n: 0 }; t.n += e.n; by.set(e.uid, t); }
     if (e.e === 'die') { const t = by.get(e.uid) || { n: 0 }; t.dies = true; by.set(e.uid, t); }
@@ -385,7 +410,7 @@ function drawThreatLines(lines) {
   svg.replaceChildren();
   for (const [a, b, kind] of lines) {
     const B = center(...b);
-    const A = a ? center(...a) : keepPoint(kind);
+    const A = center(...a);
     const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
     ln.setAttribute('x1', A.x); ln.setAttribute('y1', A.y); ln.setAttribute('x2', B.x); ln.setAttribute('y2', B.y);
     ln.setAttribute('stroke', kind === 'zeus' ? '#8fd3ff' : '#ff5c50'); ln.setAttribute('stroke-width', '2.5'); ln.setAttribute('stroke-dasharray', '6 5'); ln.setAttribute('opacity', '.8');
@@ -394,7 +419,7 @@ function drawThreatLines(lines) {
 }
 
 function highlights() {
-  const s = G.s, out = { target: new Set(), move: new Set(), blink: new Set(), lane: new Set(), range: new Set(), color: 'var(--gold)', keep: null };
+  const s = G.s, out = { target: new Set(), move: new Set(), blink: new Set(), lane: new Set(), range: new Set(), dock: new Set(), color: 'var(--gold)' };
   const add = (set, list) => { for (const t of list) { const [r, c] = Array.isArray(t) ? t : [t.r, t.c]; if (r != null) set.add(r * E.W + c); } };
   const sel = G.sel;
   if (!sel) return out;
@@ -415,8 +440,8 @@ function highlights() {
       const at = E.attackTargets(s, u);
       add(out.target, at);
       out.color = 'var(--foe)';
-      if (E.canBreach(s, u)) out.keep = `Breach for ${E.breachDamage(s, u)}`;
-      else if (at.some((x) => x.keep)) out.keep = `Fire at the Keep for ${E.atkOf(s, u)}`;
+      const core = E.canDock(s, u);
+      if (core) add(out.dock, [[core.r, core.c]]);
       if (!at.length) add(out.range, E.rangeTiles(s, u));
     } else add(out.range, E.rangeTiles(s, u));
   }
@@ -465,6 +490,8 @@ function infoContent() {
     if (!id) return null;
     const d = CARDS[id], t = E.playTargets(s, sel.i), cost = E.costOf(s, s.active, id);
     const where = d.form === 'part' ? 'Tap one of your contraptions with a free <b>' + d.socket + '</b> socket.'
+      : d.form === 'component' ? 'Tap a glowing tile in your <b>Wall</b> row. Next to your Core it can <b>dock</b> next turn.'
+      : d.form === 'corepart' ? 'Tap your <b>Colossus Core</b> to bolt it on.'
       : d.form === 'tactic' ? (t.mode === 'none' ? 'Press <b>Play</b> to use it.' : t.mode === 'lane' ? 'Tap a lane (column) with enemies in it.' : sel.kind === 'card2' ? 'Now tap where it should teleport to.' : 'Tap a highlighted unit.')
       : d.type === 'attack' ? 'Tap a glowing tile in your <b>Front</b> row.' : d.type === 'special' ? 'Tap a glowing tile in your <b>Keep</b> row.' : 'Tap a glowing tile in your <b>Wall</b> row.';
     const kids = [cardEl(id, { big: true, cost }), keywordList(d.kw || (d.give && d.give.kw) || (d.builtin && d.builtin.kw))];
@@ -491,7 +518,7 @@ function infoContent() {
       const can = [];
       if (E.moveTargets(s, u).length) can.push('tap a <b>blue dot</b> to move');
       if (E.attackTargets(s, u).length) can.push('a <b>red tile</b> to attack');
-      if (E.canBreach(s, u)) can.push("<b>their Keep</b> to breach");
+      if (E.canDock(s, u)) can.push('<b>your Core</b> (cyan) to dock this part onto the Colossus');
       if (can.length) kids.push(hint(can.join(', ').replace(/^./, (x) => x.toUpperCase()) + '.'));
     }
     const owner = u.owner === me ? 'Your' : `${s.players[u.owner].name}'s`;
@@ -500,8 +527,10 @@ function infoContent() {
   if (s.over) return { kids: [hint('The siege is over.')], short: 'The siege is over.' };
   if (!mine) return { kids: [hint(G.busy ? 'Watch what they do…' : 'Not your turn. Tap any unit to look at it.')], short: G.busy ? 'Watch what they do…' : 'Not your turn. Tap a unit to look at it.' };
   const P = s.players[s.active];
-  const txt = `You have <b>${P.cmd} Command</b>. Play cards from your hand, then move and attack with your units. Get a unit into their Keep row to <b>breach</b>.`;
-  return { kids: [hint(txt), hint('Red dashed lines show what their Sentries will hit when you end your turn.')], short: `<b>${P.cmd} Command.</b> Play cards, then move and attack. Breach their Keep row.` };
+  const Q = s.players[1 - s.active];
+  const goal = Q.faction === 'fs' ? 'destroy all their <b>Synapses</b>' : `kill their King, <b>${Q.faction === 'mc' ? 'the Colossus Core' : 'Kyros'}</b>`;
+  const txt = `You have <b>${P.cmd} Command</b>. Play cards from your hand, then move and attack with your units. To win, ${goal}.`;
+  return { kids: [hint(txt), hint('Red dashed lines show what their Sentries will hit when you end your turn.')], short: `<b>${P.cmd} Command.</b> Play cards, then move and attack. Win: ${goal}.` };
 }
 
 function renderInfo() {
@@ -552,6 +581,8 @@ function onTile(r, c) {
     if (sel?.kind === 'unit') {
       const su = E.unitById(s, sel.uid);
       if (su && su.owner === s.active) {
+        const core = E.canDock(s, su);
+        if (core && core.r === r && core.c === c) return act({ t: 'dock', u: su.uid });
         if (has(E.moveTargets(s, su), r, c)) return act({ t: 'move', u: su.uid, r, c }, { keepSel: true });
         if (E.attackTargets(s, su).some((x) => x.r === r && x.c === c)) return act({ t: 'attack', u: su.uid, r, c });
       }
@@ -563,12 +594,13 @@ function onTile(r, c) {
   render();
 }
 
-function onEnemyKeep() {
-  if (!myTurn() || G.sel?.kind !== 'unit') return;
-  const u = E.unitById(G.s, G.sel.uid);
-  if (!u) return;
-  if (E.canBreach(G.s, u)) act({ t: 'breach', u: u.uid });
-  else if (E.attackTargets(G.s, u).some((x) => x.keep)) act({ t: 'attack', u: u.uid, keep: 1 });
+function onLifeBar(p) { // tap a bar to look at that side's King (or first Synapse)
+  if (G.busy || !G.s) return;
+  const k = E.lifePieces(G.s, p)[0];
+  if (!k) return;
+  if (myTurn() && G.sel?.kind === 'unit' && p !== G.view) { onTile(k.r, k.c); return; } // attacking it, if in reach
+  G.sel = { kind: myTurn() && k.owner === G.s.active ? 'unit' : 'inspect', uid: k.uid };
+  render();
 }
 
 function onLeader() {
@@ -589,7 +621,7 @@ function undo() {
 function onEnd() {
   if (!myTurn()) return;
   const s = G.s;
-  const unitsLeft = s.units.some((u) => u.owner === s.active && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canBreach(s, u)));
+  const unitsLeft = s.units.some((u) => u.owner === s.active && (E.attackTargets(s, u).length || E.canDock(s, u) || (E.moveTargets(s, u).length && !u.kw.king)));
   const cardsLeft = s.players[s.active].hand.some((_, i) => E.canPlay(s, i));
   if ((unitsLeft || cardsLeft) && !G.confirmEnd) { G.confirmEnd = true; renderDock(); toast(unitsLeft ? 'Some of your units can still act.' : 'You still have Command to spend.', 'info'); return; }
   act({ t: 'end', keep: G.pinned });
@@ -633,7 +665,7 @@ async function botPlays() {
   const skip = skipButton();
   while (!s.over && !G.human[s.active]) {
     await wait(350);
-    const acts = botTurn(E.clone(s));
+    const acts = botTurn(E.clone(s), { level: G.level });
     for (const a of acts) {
       const ev = E.apply(s, a);
       await animate(ev, { replay: true });
@@ -711,7 +743,6 @@ async function lunge(uid, to) {
   el.style.zIndex = '';
 }
 function setBadge(uid, cls, val) { const el = tokOf(uid); const b = el && el.querySelector('.badge.' + cls); if (b) b.textContent = val; }
-function keepBarOf(p) { return p === G.view ? G.el.myKeep : G.el.enemyKeep; }
 
 // Which unit stands where, as the screen shows it right now (the state has already moved on)
 function domPositions() {
@@ -781,12 +812,12 @@ async function animate(events, { replay }) {
       }
       case 'attack': {
         const from = tokPointDom(e.uid);
-        const to = e.keep ? keepPoint(e.p) : center(e.r, e.c);
-        const target = e.keep ? 'the Keep' : N(pos.get(e.r * E.W + e.c));
+        const to = center(e.r, e.c);
+        const target = N(pos.get(e.r * E.W + e.c));
         log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)}${e.how === 'sentry' ? ' (Sentry)' : ''} → ${target}`);
         if (e.k === 'melee' || e.k === 'sweep') { sfx('hit'); await lunge(e.uid, to); }
         else if (e.k === 'zap') { sfx('zap'); await projectile(from, to, 'shot zap'); }
-        else { sfx('shoot'); await projectile(from, to, e.how === 'sentry' ? 'shot sentry' : 'shot', e.k === 'lob' ? T * 1.2 : 0); }
+        else { sfx(e.k === 'beam' ? 'bolt' : 'shoot'); await projectile(from, to, e.k === 'beam' ? 'shot zap' : e.how === 'sentry' ? 'shot sentry' : 'shot', e.k === 'lob' ? T * 1.2 : 0); }
         break;
       }
       case 'damage': {
@@ -794,7 +825,8 @@ async function animate(events, { replay }) {
         if (p) { float(`−${e.n}`, p.x, p.y - T * 0.15); const el = tokOf(e.uid); if (el && G.speed > 0.2) el.querySelector('.disc')?.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }], { duration: 180 }); }
         setBadge(e.uid, 'hp', Math.max(0, e.hp));
         if (e.how === 'poison') log('', `${N(e.uid)} takes 1 poison`);
-        else if (e.how === 'keep') log('', `The Keep's guns hit ${N(e.uid)}`);
+        else if (e.how === 'clock') log('', `The siege drags on: ${N(e.uid)} crumbles for ${e.n}`);
+        else if (e.how === 'explosion') log('', `${N(e.uid)} is caught in the blast`);
         sfx('hit');
         await wait(170);
         break;
@@ -819,27 +851,65 @@ async function animate(events, { replay }) {
         await wait(e.uid != null ? 280 : 500);
         break;
       }
-      case 'keep': {
-        const bar = keepBarOf(e.p);
-        bar.classList.remove('shake'); void bar.offsetWidth; bar.classList.add('shake');
-        const r = bar.getBoundingClientRect(), br = G.el.board.getBoundingClientRect();
-        float(`−${e.n}`, r.left - br.left + r.width / 2, r.top - br.top + r.height / 2, 'dmg big');
-        const hp = bar.querySelector('.hp'); if (hp) hp.textContent = `${e.hp} HP`;
-        log(sideCls(1 - e.p), e.how === 'clock' ? `The siege drags on: ${s.players[e.p].name}'s Keep crumbles for ${e.n}` : `${s.players[e.p].name}'s Keep takes ${e.n} (${e.hp} left)`);
-        sfx(e.how === 'clock' ? 'hit' : 'boom');
-        await wait(500);
-        break;
-      }
-      case 'breach': {
-        forget(e.uid);
+      case 'dock': {
         const el = tokOf(e.uid);
-        log(sideCls(1 - e.p), `BREACH! ${N(e.uid)} charges into the Keep for ${e.n}`);
-        banner('Breach!');
+        log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)} docks onto the Colossus`);
         if (el && G.speed > 0.2) {
-          const kp = keepPoint(e.p);
-          await el.animate([{ transform: el.style.transform }, { transform: `translate(${kp.x - T / 2}px, ${kp.y - T / 2}px) scale(.6)`, opacity: 0.2 }], { duration: 380, easing: 'ease-in' }).finished.catch(() => {});
+          const [sr, sc] = toScreen(e.to[0], e.to[1]);
+          await el.animate([{ transform: el.style.transform }, { transform: `translate(${sc * T}px, ${sr * T}px) scale(.5)`, opacity: 0.3 }], { duration: 420, easing: 'ease-in' }).finished.catch(() => {});
         }
         if (el) { el.remove(); G.tok.delete(e.uid); }
+        sfx('deploy');
+        break;
+      }
+      case 'colossus': {
+        const p = tokPointDom(e.uid);
+        banner('COLOSSUS ASSEMBLED');
+        log(sideCls(e.p), `${s.players[e.p].name}'s Colossus is complete!`);
+        if (p) { fxAt('flash bolt', p.x, p.y, T * 2.4); fxAt('flash', p.x, p.y, T * 1.6); }
+        const el = tokOf(e.uid), u = E.unitById(s, e.uid);
+        if (el && u) drawTok(el, u);
+        sfx('boom');
+        await wait(1100);
+        break;
+      }
+      case 'rage': {
+        banner('The hive rages');
+        log(sideCls(e.p), `A Synapse falls: ${s.players[e.p].name}'s swarm gets +1 ATK`);
+        for (const u of s.units) if (u.owner === e.p && u.attack.k !== 'none') { const p = tokPointDom(u.uid); if (p) float('+1', p.x, p.y - T / 3, 'info'); }
+        sfx('zap');
+        await wait(700);
+        break;
+      }
+      case 'petrify': {
+        const p = center(e.r, e.c);
+        fxAt('flash', p.x, p.y, T * 1.4);
+        float('Stone!', p.x, p.y - T / 3, 'info');
+        log('', `Medusa turns ${N(e.target)} to stone`);
+        sfx('zap');
+        await wait(450);
+        break;
+      }
+      case 'explode': {
+        const p = center(e.r, e.c);
+        fxAt('flash die', p.x, p.y, T * 3);
+        sfx('boom');
+        log('', 'BOOM! The cart explodes');
+        await wait(350);
+        break;
+      }
+      case 'stasis': {
+        const p = center(e.r, e.c);
+        fxAt('flash bolt', p.x, p.y, T * 3);
+        sfx('zap');
+        log(sideCls(e.p), 'Stasis Field: time stops');
+        await wait(450);
+        break;
+      }
+      case 'clock': {
+        const p = tokPointDom(e.uid);
+        if (p) float('The siege drags on', p.x, p.y - T / 2, 'info');
+        await wait(300);
         break;
       }
       case 'zeus': {
@@ -857,7 +927,6 @@ async function animate(events, { replay }) {
         await wait(600);
         break;
       }
-      case 'keepgun': { await projectile(keepPoint(e.p), center(e.r, e.c), 'shot sentry'); break; }
       case 'emp': {
         const [, sc] = toScreen(0, e.c);
         const el = h('div.lanefx', { style: { left: sc * T + 'px' } }); G.el.fx.append(el); setTimeout(() => el.remove(), 700);
@@ -899,18 +968,82 @@ function showShare(url, again = false, final = false) {
 
 function showResult() {
   closeOverlays();
-  const s = G.s, w = s.winner;
+  const s = G.s, w = s.winner, loser = s.players[1 - w];
   const me = G.mode === 'hotseat' ? null : G.view;
-  const headline = me == null ? `${s.players[w].name} wins` : w === me ? 'Victory' : 'Defeat';
-  sfx(me == null || w === me ? 'win' : 'lose');
+  const won = me != null && w === me;
+  const headline = me == null ? `${s.players[w].name} wins` : won ? 'Victory' : 'Defeat';
+  sfx(me == null || won ? 'win' : 'lose');
+  const how = loser.faction === 'fs' ? 'wiped out the Hivemind' : loser.faction === 'mc' ? 'brought down the Colossus Core' : 'killed Kyros the Red';
   const kids = [h('img', { src: leaderUrl(s.players[w].faction), style: { width: '110px', height: '110px', borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--gold)' } }),
     h('div.big', {}, headline),
-    h('p', {}, `${s.players[w].name}'s ${FACTIONS[s.players[w].faction].name} broke the enemy Keep in round ${Math.ceil(s.turn / 2)}.`),
-    h('div.row', { style: { justifyContent: 'center' } },
-      G.setup ? h('button.btn.primary', { onclick: () => startLocal({ ...G.setup, seed: (Math.random() * 2 ** 31) | 0 }) }, 'Rematch') : null,
-      h('button.btn', { onclick: () => closeOverlays() }, 'Look at the board'),
-      h('button.btn', { onclick: showTitle }, 'Main menu'))];
+    h('p', {}, `${s.players[w].name}'s ${FACTIONS[s.players[w].faction].name} ${how} in round ${Math.ceil(s.turn / 2)}.`)];
+  // cards won: 3 for a win, 1 for a loss (bot and friend matches)
+  if (me != null) {
+    const got = PF.grantRewards(G.profile, s.players[me].faction, won, G.matchKey);
+    if (got && got.length) {
+      kids.push(h('h3', { style: { margin: '6px 0' } }, won ? `You won ${got.length} cards` : 'You won a card'),
+        h('div.rewards', {}, got.map((id, k) => { const c = cardEl(id, { cls: 'reward' }); c.style.animationDelay = `${0.25 + k * 0.35}s`; c.append(h('div.newtag', {}, (G.profile.owned[id] || 0) === 1 ? 'NEW' : `×${G.profile.owned[id]}`)); return c; })),
+        h('p', { style: { color: 'var(--muted)', fontSize: '13px' } }, 'Put them in a deck from Your decks on the main menu.'));
+      sfx('heal');
+    } else if (got === null) kids.push(h('p', { style: { color: 'var(--muted)', fontSize: '13px' } }, 'You already collected the cards for this match.'));
+  }
+  kids.push(h('div.row', { style: { justifyContent: 'center' } },
+    G.setup ? h('button.btn.primary', { onclick: () => startLocal({ ...G.setup, decks: G.setup.mode === 'bot' ? [PF.deckFor(G.profile, G.setup.factions[0]), G.setup.decks[1]] : G.setup.decks, seed: (Math.random() * 2 ** 31) | 0 }) }, 'Rematch') : null,
+    me != null ? h('button.btn', { onclick: () => showDecks(s.players[me].faction) }, 'Your decks') : null,
+    h('button.btn', { onclick: () => closeOverlays() }, 'Look at the board'),
+    h('button.btn', { onclick: showTitle }, 'Main menu')));
   overlay(h('div.dialog.result', {}, kids));
+}
+
+// ================= decks =================
+function showDecks(faction = 'bb') {
+  G.mode = null; G.el = null;
+  closeOverlays();
+  const P = G.profile;
+  let list = PF.deckFor(P, faction);
+  const count = (id) => list.filter((x) => x === id).length;
+  const draw = () => {
+    const bad = PF.problemFor(P, faction, list);
+    const col = PF.collectionCount(P);
+    const deckRows = [...new Set(list)].sort((a, b) => CARDS[a].cost - CARDS[b].cost || CARDS[a].name.localeCompare(CARDS[b].name)).map((id) =>
+      h('button.deckrow.t-' + CARDS[id].type, { onclick: () => { list.splice(list.indexOf(id), 1); sfx('click'); draw(); }, title: 'Take one out' },
+        h('span.cost', {}, CARDS[id].cost), h('span.nm', {}, CARDS[id].name), h('span.n', {}, '×' + count(id))));
+    const pool = PF.poolFor(faction).map((id) => {
+      const d = CARDS[id], own = P.owned[id] || 0, max = Math.min(own, RARITY_MAX[d.rarity]), inDeck = count(id);
+      const el = cardEl(id, { cls: (own ? '' : 'locked ') + (inDeck >= max ? 'maxed' : '') });
+      el.append(h('div.owned', {}, own ? `${inDeck}/${max}` : ''));
+      if (!own) el.append(h('div.lockicon', { html: ICONS.lock, title: 'Win matches to unlock' }));
+      el.addEventListener('click', () => {
+        if (!own) return toast(`Locked. ${RARITY_NAMES[d.rarity]} card: win matches with ${FACTIONS[faction].name} to find it.`, 'info');
+        if (inDeck >= max) return toast(`You can't add more ${d.name}.`, 'info');
+        if (list.length >= 20) return toast('The deck has 20 cards. Take one out first.', 'info');
+        list.push(id); sfx('click'); draw();
+      });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); const ov = overlay(h('div.dialog', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' } }, cardEl(id, { big: true }), keywordList(d.kw || (d.give && d.give.kw) || (d.builtin && d.builtin.kw)), h('button.btn', { onclick: () => ov.remove() }, 'Close'))); });
+      return el;
+    });
+    const y = window.scrollY;
+    app.replaceChildren(h('div.screen', {},
+      h('h1.logo', { style: { fontSize: 'clamp(30px,6vw,48px)' } }, 'YOUR DECKS'),
+      h('p.tagline', {}, `${col.have} of ${col.max} cards collected · ${P.wins} wins, ${P.losses} losses · win 3 cards for a victory, 1 for a defeat`),
+      factionChips(faction, (f) => showDecks(f)),
+      h('div.deckbuilder', {},
+        h('div.panel.decklist', {},
+          h('h3', {}, `${FACTIONS[faction].name} deck: ${list.length}/20`),
+          h('p', { style: { color: 'var(--muted)', fontSize: '12.5px', marginTop: 0 } }, PF.DECK_RULES + ' Tap a card here to take it out.'),
+          h('div.deckrows', {}, deckRows),
+          bad ? h('p', { style: { color: '#ff9b8f', fontSize: '13px' } }, bad) : h('p', { style: { color: 'var(--good)', fontSize: '13px' } }, 'Ready to play.')),
+        h('div.panel.pool', {},
+          h('h3', {}, 'Collection'),
+          h('p', { style: { color: 'var(--muted)', fontSize: '12.5px', marginTop: 0 } }, 'Tap a card to add it. Locked cards are won after matches. Right-click (or long-press) to read a card.'),
+          h('div.poolgrid', {}, pool))),
+      h('div.actionbar', {},
+        h('button.btn', { onclick: showTitle }, 'Back'),
+        h('button.btn', { onclick: () => { list = DECKS[faction].slice(); draw(); } }, 'Starter deck'),
+        h('button.btn.primary', { disabled: !!bad, onclick: () => { P.decks[faction] = list.slice(); PF.saveProfile(P); toast('Deck saved.', 'info'); } }, 'Save deck'))));
+    window.scrollTo(0, y);
+  };
+  draw();
 }
 
 function showMenu() {
@@ -936,13 +1069,16 @@ function showRules() {
   const sw = (v) => h('span.swatch', { style: { background: `var(--${v})` } });
   const ov = overlay(h('div.dialog.rules', {},
     h('h2', {}, 'How to play'),
-    h('p', {}, `Break the enemy Keep (${E.RULES.keepHp} HP) before they break yours. You each take a turn, then hand it over: in person, against the bot, or by sending a link.`),
+    h('p', {}, 'Kill the enemy King before they kill yours. You each take a turn, then hand it over: in person, against the bot, or by sending a link.'),
+    h('h3', {}, 'Each side wins differently'),
+    h('ul', {},
+      h('li', {}, h('b', {}, 'Bloodbath: '), 'their King, Kyros the Red, is a fighter. Units next to him get +1 ATK, so he leads from the front, and if he falls they lose.'),
+      h('li', {}, h('b', {}, 'Farsiders: '), 'no King. A Hivemind of three Synapses in their back row. Destroy them all to win. Each one that dies gives the rest of the swarm +1 ATK, and they can grow new ones.'),
+      h('li', {}, h('b', {}, 'Mech: '), 'their King is the Colossus Core. Its four parts (Legs, Hull, Drill Arm, Cannon Arm) arrive as vehicles in the Wall row and dock onto the Core a turn later. With all four it becomes the Colossus: huge, with a Titan Beam that hits anything within 4. Kill the parts before they dock, or the Core before it grows.')),
     h('h3', {}, 'The board'),
     h('ul', {},
       h('li', {}, 'Your three rows are at the bottom: Front, Wall and Keep. Theirs mirror them at the top. The middle row is the Field.'),
-      h('li', {}, 'Hold a gold Relic in the Field (have a unit on it when your turn starts) for +1 Command.'),
-      h('li', {}, h('b', {}, 'Breach: '), 'a unit that reaches the enemy Keep row can charge in instead of attacking, for double its ATK (Breakers triple). Then it returns to your discard pile.'),
-      h('li', {}, "Each Keep's guns hit every enemy unit standing in that Keep row for 1 at the end of the enemy's turn.")),
+      h('li', {}, 'Hold a gold Relic in the Field (have a unit on it when your turn starts) for +1 Command.')),
     h('h3', {}, 'Your turn'),
     h('ul', {},
       h('li', {}, 'You draw up to 5 cards and get Command to spend: 3 on your first turn, +1 each turn after, up to 7.'),
@@ -951,13 +1087,17 @@ function showRules() {
       h('li', {}, 'Undo anything until you end your turn. Pin one card to keep it for next turn; the rest are discarded.'),
       h('li', {}, h('b', {}, 'Sentries'), ' (towers, archers, turrets) fire on their own at the end of the enemy turn. Red dashed lines show what they will hit if you end your turn now.'),
       h('li', {}, 'Your leader power charges one pip a turn and can be used at 3.'),
-      h('li', {}, `The second player gets +1 Command on their first two turns and ${E.RULES.p2Keep} extra Keep HP. From turn ${E.RULES.clock}, Keeps start to crumble.`)),
+      h('li', {}, `The second player gets +1 Command on their first two turns. From turn ${E.RULES.clock}, the siege drags on: Kings and Synapses crumble a little more each turn.`)),
+    h('h3', {}, 'Decks and cards'),
+    h('ul', {},
+      h('li', {}, 'Every match against the bot or a friend wins you cards: 3 for a win, 1 for a loss. Build your 20-card deck from them in Your decks.'),
+      h('li', {}, 'Up to 3 copies of a Common, 2 of a Rare (blue gem) and 1 of a Legendary (gold gem).')),
     h('h3', {}, 'Card types'),
     h('table', {}, h('tbody', {},
-      h('tr', {}, h('td', {}, sw('attack'), 'Attack'), h('td', {}, 'Goes in your Front row. Moves up, fights, breaches.')),
+      h('tr', {}, h('td', {}, sw('attack'), 'Attack'), h('td', {}, 'Goes in your Front row. Moves up and fights.')),
       h('tr', {}, h('td', {}, sw('defense'), 'Defense'), h('td', {}, 'Goes in your Wall row. Walls, guards and Sentry towers.')),
       h('tr', {}, h('td', {}, sw('special'), 'Special'), h('td', {}, 'Gods and heroes for your Keep row, and one-shot tactics.')),
-      h('tr', {}, h('td', {}, sw('workshop'), 'Workshop'), h('td', {}, 'Contraptions. Build a Frame in your Wall row, then bolt parts on: a Weapon makes it a Sentry tower; add a Drive and it rolls out as a siege engine.')))),
+      h('tr', {}, h('td', {}, sw('workshop'), 'Workshop'), h('td', {}, 'Contraptions: build a Frame in your Wall row, then bolt parts on. A Weapon makes it a Sentry tower; add a Drive and it rolls out. Mech’s Colossus parts are Workshop cards too.')))),
     h('h3', {}, 'Moving and attacking'),
     h('table', {}, h('tbody', {},
       h('tr', {}, h('td', {}, 'Step'), h('td', {}, '1 tile any direction, like a chess king')),
@@ -966,7 +1106,7 @@ function showRules() {
       h('tr', {}, h('td', {}, 'Fly N'), h('td', {}, 'up to N tiles in any straight line, over anything')),
       h('tr', {}, h('td', {}, 'Melee / Sweep'), h('td', {}, 'an adjacent enemy / every adjacent enemy')),
       h('tr', {}, h('td', {}, 'Shoot N'), h('td', {}, 'the first unit in a straight line, up to N away')),
-      h('tr', {}, h('td', {}, 'Lob N'), h('td', {}, 'any enemy 2 to N away, over anything. Siege weapons can hit the Keep when in range')),
+      h('tr', {}, h('td', {}, 'Lob N'), h('td', {}, 'any enemy 2 to N away, over anything')),
       h('tr', {}, h('td', {}, 'Pierce N / Zap N'), h('td', {}, 'every enemy in a line / any enemy within N')))),
     h('p', { style: { color: 'var(--muted)', fontSize: '12px' } }, 'Damage is ATK minus the target’s Armor (at least 1). No dice: the only luck is the draw.'),
     h('button.btn.primary', { onclick: () => ov.remove() }, 'Got it')));

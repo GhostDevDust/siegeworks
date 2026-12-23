@@ -1,30 +1,32 @@
-// Where Keep damage comes from, per faction, and what each faction plays.  node tools/pace.mjs [games per pairing]
+// Which cards each faction plays, and how fast the Colossus comes together.  node tools/pace.mjs [games per pairing]
 import { newGame, RULES } from '../src/engine.js';
-import { botTurn } from '../src/bot.js';
+import { botTurn, seededRandom } from '../src/bot.js';
 import { CARDS } from '../src/cards.js';
 for (const [k, v] of Object.entries(process.env)) if (k.startsWith('R_')) RULES[k.slice(2)] = isNaN(+v) ? v === 'true' : +v;
 const N = +(process.argv[2] || 3);
 const F = ['bb', 'fs', 'mc'];
-const dealt = {}, plays = {}, games = {}, rounds = [];
+const plays = {}, games = {}, docked = [], complete = [];
 let g = 0;
 for (const a of F) for (const b of F) for (let k = 0; k < N; k++) {
-  const s = newGame({ seed: 7000 + g++, factions: [a, b] });
+  const seed = 7000 + g++;
+  const s = newGame({ seed, factions: [a, b] });
+  const rng = seededRandom(seed);
   for (const f of [a, b]) games[f] = (games[f] || 0) + 1;
-  while (!s.over && s.turn < 60) {
+  while (!s.over && s.turn < 80) {
     const me = s.players[s.active].faction;
-    botTurn(s, (ev) => {
+    botTurn(s, { rng, onEvents: (ev) => {
       for (const e of ev) {
-        if (e.e === 'keep') { const by = e.how === 'clock' ? 'clock' : s.players[1 - e.p].faction; dealt[by] = dealt[by] || {}; dealt[by][e.how] = (dealt[by][e.how] || 0) + e.n; }
         if (e.e === 'play') { plays[me] = plays[me] || {}; plays[me][e.card] = (plays[me][e.card] || 0) + 1; }
+        if (e.e === 'attach' && s.units.find((u) => u.uid === e.uid)?.docked) docked.push(Math.ceil(s.turn / 2));
+        if (e.e === 'colossus') complete.push(Math.ceil(s.turn / 2));
       }
-    });
+    } });
   }
-  rounds.push(Math.ceil(s.turn / 2));
 }
-console.log('rules', JSON.stringify(RULES), 'avg rounds', (rounds.reduce((a, b) => a + b) / rounds.length).toFixed(1));
+const avg = (x) => (x.length ? (x.reduce((p, q) => p + q, 0) / x.length).toFixed(1) : '-');
+console.log('rules', JSON.stringify(RULES));
+console.log(`Colossus parts bolted on: ${docked.length} (avg round ${avg(docked)}); completed ${complete.length} times (avg round ${avg(complete)})`);
 for (const f of F) {
-  const d = dealt[f] || {};
-  console.log(f, 'keep damage dealt per game:', Object.entries(d).map(([k, v]) => `${k} ${(v / games[f]).toFixed(1)}`).join(', '));
   const p = Object.entries(plays[f] || {}).sort((x, y) => y[1] - x[1]).map(([id, n]) => `${CARDS[id].name} ${(n / games[f]).toFixed(1)}`);
-  console.log('   plays/game:', p.join(', '));
+  console.log(f, 'plays/game:', p.join(', '));
 }
