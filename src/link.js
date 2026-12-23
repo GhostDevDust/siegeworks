@@ -11,7 +11,7 @@ const pack = (a) => {
     case 'dock': return ['d', a.u];
     case 'leader': return a.r != null ? ['l', a.r, a.c] : ['l'];
     case 'end': return ['e', a.keep ?? -1];
-    case 'join': return a.deck ? ['j', a.faction, a.name || '', a.deck] : ['j', a.faction, a.name || ''];
+    case 'join': return ['j', a.faction, a.name || '', a.deck || 0, a.fort || 0];
   }
   throw new Error('Unknown action ' + a.t);
 };
@@ -23,17 +23,17 @@ const unpack = (x) => {
     case 'd': return { t: 'dock', u: x[1] };
     case 'l': return x.length >= 3 ? { t: 'leader', r: x[1], c: x[2] } : { t: 'leader' };
     case 'e': return { t: 'end', keep: x[1] };
-    case 'j': return x[3] ? { t: 'join', faction: x[1], name: x[2], deck: x[3] } : { t: 'join', faction: x[1], name: x[2] };
+    case 'j': { const a = { t: 'join', faction: x[1], name: x[2] }; if (x[3]) a.deck = x[3]; if (x[4]) a.fort = x[4]; return a; }
   }
   throw new Error('Bad action in link');
 };
 
-// v2 = the King rules. A v1 link (the first demo, with Keeps) can't be replayed on these rules.
-export function newRecord({ seed, faction, name, deck }) {
-  return { v: 2, id: Math.random().toString(36).slice(2, 10), seed, f0: faction, n0: name || 'Player 1', d0: deck || null, turns: [] };
+// v3 = Kings, fortresses and 10-round matches. Older links (v1 Keeps, v2 Kings without fortresses) can't be replayed.
+export function newRecord({ seed, faction, name, deck, fort }) {
+  return { v: 3, id: Math.random().toString(36).slice(2, 10), seed, f0: faction, n0: name || 'Player 1', d0: deck || null, F0: fort || null, turns: [] };
 }
 
-export const setupOf = (rec) => ({ seed: rec.seed, factions: [rec.f0, null], names: [rec.n0], decks: [rec.d0 || null, null] });
+export const setupOf = (rec) => ({ seed: rec.seed, factions: [rec.f0, null], names: [rec.n0], decks: [rec.d0 || null, null], forts: [rec.F0 || null, null] });
 
 // Rebuild the board from a record. upTo = how many turns to replay (default all)
 export function rebuild(rec, upTo = rec.turns.length) {
@@ -54,8 +54,8 @@ export async function encode(rec) {
 export async function decode(str) {
   const json = new TextDecoder().decode(await pipe(unb64(str), new DecompressionStream('deflate-raw')));
   const raw = JSON.parse(json);
-  if (raw.v === 1) throw new Error('This match was made with an older version of the game');
-  if (raw.v !== 2 || !Array.isArray(raw.turns)) throw new Error('Not a Siegeworks match');
+  if (raw.v === 1 || raw.v === 2) throw new Error('This match was made with an older version of the game');
+  if (raw.v !== 3 || !Array.isArray(raw.turns)) throw new Error('Not a Siegeworks match');
   return { ...raw, turns: raw.turns.map((t) => t.map(unpack)) };
 }
 
@@ -68,7 +68,7 @@ const KEY = 'siegeworks:matches';
 export function savedMatches() { // matches from the first demo (v1, Keep rules) can't be replayed any more
   let all;
   try { all = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; }
-  for (const [id, m] of Object.entries(all)) if (!m.rec || m.rec.v !== 2) delete all[id];
+  for (const [id, m] of Object.entries(all)) if (!m.rec || m.rec.v !== 3) delete all[id];
   return all;
 }
 export function saveMatch(rec, seat, extra = {}) {

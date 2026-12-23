@@ -19,8 +19,12 @@ Other names to consider: Keepbreakers, Ramshackle, Rook & Ruin.
 3. **Three factions that play differently, with different ways to lose.** Bloodbath's King leads from the front.
    Farsiders have no King, only a Hivemind. Mech's King grows into a giant robot.
 4. **Your deck grows as you play.** Every match wins you cards: 3 for a win, 1 for a loss.
-5. **Short matches.** About 8 to 11 turns each. A match fits in a couple of weeks of casual play, or under an hour if
-   you both play at once.
+5. **Your own fortress.** You build your stronghold (walls, towers, traps, a moat) before you play, and it's standing
+   on your side of the map at the start of every match, like a Besiege build.
+6. **Play your whole hand.** 12 Command a turn: most turns all five cards go down, so a turn is as deep as you want
+   to make it, 2 to 30 minutes.
+7. **A known length.** A match is 10 rounds at most: under an hour if you both play at once, a couple of weeks of
+   casual turns otherwise.
 
 ## Winning: kill the King
 
@@ -29,12 +33,14 @@ win conditions, like aliens share hivemind and don't have a king"):
 
 | Faction | What you protect | The twist |
 |---|---|---|
-| **Bloodbath** | **Kyros the Red**, King (12 HP, ATK 2) | A fighting King. Units next to him get +1 ATK (Rally), and he grows with every kill. He wants to be on the front line, which is exactly where he can die. |
-| **Farsiders** | **The Hivemind**: three Synapses (10 HP each, Regen 1) across their back row | No King to snipe. You have to destroy every Synapse, and each one that falls gives the whole swarm +1 ATK. They can grow new Synapses from cards. |
-| **Mech** | **The Colossus Core**, King (10 HP to start) | Their King grows into the Colossus as its four parts dock. Weak early, terrifying late. |
+| **Bloodbath** | **Kyros the Red**, King (10 HP, ATK 2, Armor 1) | A fighting King. Units next to him get +1 ATK (Rally), and he grows with every kill. He wants to be on the front line, which is exactly where he can die. |
+| **Farsiders** | **The Hivemind**: three Synapses (8 HP each) | No King to snipe. You have to destroy every Synapse, and each one that falls gives the whole swarm +1 ATK. They can grow new Synapses from cards. |
+| **Mech** | **The Colossus Core**, King (8 HP to start) | Their King grows into the Colossus as its four parts dock. Weak early, terrifying late. |
 
-**Siege clock:** from your 10th turn, your King (or every Synapse) crumbles at the start of each turn, 1 more each
-time, so a stalled match still ends.
+**Ten rounds:** a match lasts at most 10 rounds. If no King has fallen by then, the side whose King (or Hivemind)
+has more of its health left, as a share of what it started with, wins. It shows as a % on each King's bar. This
+replaced a "siege clock" that slowly damaged Kings: the clock always hit the first player first, and with
+fortresses it decided most games.
 
 ## The Colossus (Mech's Exodia)
 
@@ -55,6 +61,32 @@ character"). An original design: no lions, no rangers.
 The counterplay is the point: you see the parts arrive and have a turn to shoot them down before they dock, or you
 rush the Core before it grows. Unlockable upgrades: Jump Thrusters (the Colossus flies) and Hardened Plating (+5 HP).
 
+## Your fortress (built before you play)
+
+Dustin, Dec 23: "similar to Besiege... a person can build their keep, set traps, strongholds, defenses by default
+before they challenge / are challenged. This will reflect on the board."
+
+- **Your fortress** on the main menu: your three rows, painted in your faction's ground. You get **10 points**:
+
+| Piece | Points | What it does |
+|---|---|---|
+| Palisade | 1 | a wooden wall, 5 HP |
+| Stone Wall | 2 | 8 HP, Armor 1 |
+| Watchtower | 3 | a Sentry: shoots the closest enemy in a line within 3 at the end of each enemy turn |
+| Gatehouse | 3 | 10 HP, Armor 1; your own units walk straight through it |
+| Boiling Oil | 2 | at the end of each enemy turn, 2 damage to every enemy next to it |
+| War Banner | 3 | +1 Command a turn while it stands |
+| Catapult Nest | 4 | a Sentry that lobs over walls |
+| Spike Trap | 1 | **hidden**: the first enemy to stop on it takes 3 |
+| Snare | 2 | **hidden**: the first enemy to stop on it takes 1 and is stuck for its next turn |
+| Moat | 2 | water: nothing walks through or stands in it; fliers cross, leapers jump it |
+
+- You also choose where your King stands (Keep row), or where your three Synapses go (Keep or Wall row).
+- Room to play: at least 3 open tiles in your Front row, 2 in your Wall row, 1 in your Keep row.
+- Traps are hidden from your opponent, and from the bot, which plans on a view of the board without your traps.
+  Fliers pass over traps. (A friend could dig a trap out of a match link with developer tools; fine among friends.)
+- The bot uses a default fortress for its faction. In friend matches each side's fortress travels in the link.
+
 ## The board
 
 ```
@@ -68,13 +100,14 @@ row 5   [ your WALL row  ]   your Defense units, towers and contraptions
 row 6   [ your KEEP row  ]   your King or Synapses, Special units
 ```
 
-5 lanes by 7 rows, 35 tiles: big enough for flanking, small enough for a phone.
-**Relics:** holding one (a unit on it when your turn starts) gives +1 Command.
+5 lanes by 7 rows, 35 tiles: big enough for flanking, small enough for a phone. Each side's half is painted in its
+faction's ground (a marble courtyard, an alien hive floor, a steel factory deck) with a muddy field in between, and
+your fortress stands on it. **Relics:** holding one (a unit on it when your turn starts) gives +1 Command.
 
 ## A turn
 
-1. **Start:** Command refills (3 on your first turn, +1 each turn up to 7; +1 per Relic you hold). Draw up to 5 cards.
-   The leader power charges by 1 (it's ready at 3).
+1. **Start:** you get **12 Command** (+1 per Relic or War Banner you hold). Draw up to 5 cards. A hand of 5 costs
+   about 11 on average, so most turns you can play all of it. The leader power charges by 1 (it's ready at 3).
 2. **Play and command, in any order:**
    - Play cards by paying their Command cost. Units go in their row: Attack in the Front row, Defense in the Wall
      row, Special in the Keep row. Frames and Colossus parts go in the Wall row. Parts bolt onto contraptions.
@@ -85,7 +118,8 @@ row 6   [ your KEEP row  ]   your King or Synapses, Special units
    **Sentries fire** at your units in range.
 4. The turn goes to your friend, who watches it as a replay.
 
-The second player gets +1 Command on their first two turns, and their King (or each Synapse) +1 HP.
+Going second: you draw 6 cards instead of 5 and get +2 Command on your first four turns, and your King (or each
+Synapse) has +1 HP. (With 12 Command, extra Command alone barely matters; the extra card is what evens it out.)
 
 ## Card types
 
@@ -178,6 +212,15 @@ The full list with stats is in `src/cards.js`; the game shows every card in **Yo
 
 ## Tuning so far (bot against bot)
 
+- **Round 3 (Dec 23, fortresses and 12 Command):** "I could only play one card on my turn." Command went from
+  3-rising-to-7 to a flat 12, and fortresses went in. Both made defense much stronger, and half the games ran to the
+  siege clock. More aggressive bots didn't fix it, and neither did weaker walls. So the siege clock became the
+  10-round limit decided on health share. Synapses lost their Regen (it let the Hivemind win long games), Kyros
+  went to 10 HP with Armor 1, the Core to 8, Synapses to 8, and the second player's bonus to +2.
+  - **Where it landed (180 bot games):** first and second player 51% / 49%. Mech wins 56%, Bloodbath 50%,
+    Farsiders 44%. Most matches go the full 10 rounds and are decided on health share; a King is killed in about 1
+    game in 7. Bot games vary a lot from run to run, so treat the balance as rough until people have played it.
+
 The bots play every faction pairing hundreds of times (`node tools/sim.mjs 16`).
 
 - **First version (Keep with HP, breaching):** every game ran to the turn limit until breaching was allowed the moment
@@ -190,8 +233,9 @@ The bots play every faction pairing hundreds of times (`node tools/sim.mjs 16`).
 - **Where it landed (288 games):** Bloodbath wins 52%, Farsiders 53%, Mech 45%. First and second player win 47% and
   53%. The Colossus gets finished in about 60% of Mech games. Games average about 11 rounds.
 - **Bot levels:** Medium beats Easy 86% of the time, Hard beats Medium about 58%.
-- **Still to watch:** the siege clock decides about a third of bot games, because the bots are cautious. People
-  should attack more, but if your matches drag, start the clock earlier.
+- **Still to watch:** the bots rarely kill a King. They grind fortresses down and win on health share. People
+  should go for the King more. If matches still feel like a grind, the fortress budget (10) and wall HP are the
+  first numbers to cut.
 
 ## Roadmap
 

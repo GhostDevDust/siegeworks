@@ -95,11 +95,24 @@ input[type=text] { background: #0f1218; border: 1px solid var(--line); color: va
 @keyframes pulse { to { box-shadow: 0 0 0 3px rgba(255,92,80,.8), 0 0 34px rgba(255,92,80,.7); } }
 
 /* ---------- the board ---------- */
-.board { position: relative; width: calc(var(--t) * 5); height: calc(var(--t) * 7); border-radius: 10px; overflow: visible; box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 1px #2c313c; }
-.tile { position: absolute; width: var(--t); height: var(--t); border: 1px solid rgba(255,255,255,.035); }
-.tile.foe { background: #2a1d21; } .tile.foe.alt { background: #26191d; }
-.tile.mid { background: #26241e; } .tile.mid.alt { background: #221f19; }
-.tile.mine { background: #19222b; } .tile.mine.alt { background: #162028; }
+.board { position: relative; width: calc(var(--t) * 5); height: calc(var(--t) * 7); border-radius: 6px; overflow: visible;
+  box-shadow: 0 0 0 3px #2a2116, 0 0 0 6px #5b4527, 0 0 0 8px #1b140c, 0 22px 60px rgba(0,0,0,.7); background: #1a1712; }
+.ground { position: absolute; left: 0; right: 0; background-size: cover; background-position: center; pointer-events: none; }
+.ground::after { content: ""; position: absolute; inset: 0; background: rgba(8, 9, 12, .38); }
+.ground.top { top: 0; height: calc(var(--t) * 3); transform: rotate(180deg); }
+.ground.top::after { background: linear-gradient(0deg, rgba(40, 6, 6, .55), rgba(8, 9, 12, .35)); }
+.ground.bottom { bottom: 0; height: calc(var(--t) * 3); }
+.ground.bottom::after { background: linear-gradient(180deg, rgba(8, 9, 12, .35), rgba(6, 18, 30, .5)); }
+.ground.mid { top: calc(var(--t) * 3); height: var(--t); background-image: url(art/board/field.jpg); box-shadow: inset 0 6px 10px rgba(0,0,0,.5), inset 0 -6px 10px rgba(0,0,0,.5); }
+.g-bb { background-image: url(art/board/bb.jpg); } .g-fs { background-image: url(art/board/fs.jpg); } .g-mc { background-image: url(art/board/mc.jpg); }
+.g-none { background: #222; }
+.tile { position: absolute; width: var(--t); height: var(--t); border: 1px solid rgba(255,255,255,.07); }
+.tile.alt { background-color: rgba(0,0,0,.12); }
+.tile.moat { background: radial-gradient(ellipse at 30% 35%, rgba(170,220,255,.28), transparent 45%), radial-gradient(ellipse at 70% 70%, rgba(120,190,255,.18), transparent 50%),
+  linear-gradient(160deg, #123a52, #0b2537 60%, #0e3046); box-shadow: inset 0 0 14px rgba(0,0,0,.7); background-size: 200% 200%, 200% 200%, 100%; animation: water 6s linear infinite; border-color: rgba(100,170,220,.25); }
+@keyframes water { from { background-position: 0 0, 100% 100%, 0 0; } to { background-position: 100% 100%, 0 0, 0 0; } }
+.tile .trapmark { position: absolute; left: 4px; top: 3px; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; color: rgba(255,214,140,.65); border: 1px dashed rgba(255,214,140,.45); border-radius: 4px; padding: 0 3px; pointer-events: none; }
+.tile.mytrap::before { content: ""; position: absolute; inset: 22%; border-radius: 50%; border: 2px dashed rgba(255,214,140,.25); pointer-events: none; }
 .tile.r0 { border-top-left-radius: 0; }
 .tile .rowlbl { position: absolute; right: 3px; bottom: 1px; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.16); pointer-events: none; }
 .tile.relic::before { content: ""; position: absolute; inset: 16%; border-radius: 50%; border: 2px dashed rgba(240,200,105,.45); background: radial-gradient(circle, rgba(240,200,105,.16), transparent 70%); }
@@ -119,6 +132,7 @@ svg.threats { position: absolute; inset: 0; width: 100%; height: 100%; pointer-e
 .tok { position: absolute; left: 0; top: 0; width: var(--t); height: var(--t); transition: transform .28s cubic-bezier(.3,.7,.3,1), opacity .25s; pointer-events: none; z-index: 5; }
 .tok .disc { position: absolute; inset: 7%; border-radius: 50%; background-size: cover; background-position: center; border: 3px solid var(--ring); box-shadow: 0 4px 10px rgba(0,0,0,.6); transition: filter .2s, box-shadow .2s; }
 .tok.contraption .disc { border-radius: 22%; inset: 11% 7% 7%; }
+.tok.fort .disc { border-radius: 10%; inset: 5%; border-width: 2px; border-color: #8a7a62; box-shadow: 0 0 0 2px var(--ring), 0 4px 10px rgba(0,0,0,.6); }
 .tok.contraption .icons { top: 8%; }
 .tok.structure .disc { border-radius: 16%; }
 .tok.me { --ring: var(--me); } .tok.foe { --ring: var(--foe); }
@@ -283,10 +297,12 @@ svg.threats { position: absolute; inset: 0; width: 100%; height: 100%; pointer-e
 .tok .docktag { background: #1d8fb0; }
 .tile.dock { box-shadow: inset 0 0 0 3px #58d2ff, inset 0 0 24px #58d2ff; cursor: pointer; animation: dockpulse .9s infinite alternate; }
 @keyframes dockpulse { to { box-shadow: inset 0 0 0 3px #b8ecff, inset 0 0 34px #58d2ff; } }
-.keepbar { cursor: pointer; gap: 6px; }
+.keepbar { cursor: pointer; gap: 6px; background-image: linear-gradient(90deg, rgba(95, 211, 141, .28) var(--share, 100%), rgba(255, 92, 80, .18) var(--share, 100%)), repeating-linear-gradient(90deg, #3b3a40 0 18px, #2c2b31 18px 20px); }
+.keepbar .share { font-size: 12px; color: #c8f5d6; background: rgba(0,0,0,.45); border-radius: 6px; padding: 1px 6px; }
 .keepbar .ic { width: 18px; height: 18px; display: grid; place-items: center; color: #ffd76a; }
 .keepbar .parts { font-size: 11px; color: #ffcf8a; background: rgba(0,0,0,.4); border-radius: 6px; padding: 1px 6px; }
-@media (max-width: 520px) { .keepbar .lbl { font-size: 11px; } .keepbar { font-size: 12px; } }
+@media (max-width: 520px) { .keepbar .lbl { font-size: 11px; } .keepbar { font-size: 12px; } .keepbar .parts { display: none; } }
+.fortbuilder .panel { width: auto; }
 
 /* ---------- rarity ---------- */
 .card .gem { position: absolute; top: 2.6em; left: .55em; width: .9em; height: .9em; transform: rotate(45deg); border: 1px solid rgba(0,0,0,.6); font-size: max(8px, 1em); }
@@ -320,3 +336,32 @@ svg.threats { position: absolute; inset: 0; width: 100%; height: 100%; pointer-e
 @keyframes reward { from { opacity: 0; transform: rotateY(90deg) scale(.7); } to { opacity: 1; transform: none; } }
 .rewards .newtag { position: absolute; top: .4em; right: .4em; background: var(--gold); color: #1b1408; font-weight: 900; font-size: 11px; border-radius: 6px; padding: 1px 6px; }
 .rewards .card .type { display: none; }
+
+/* ---------- the fortress editor ---------- */
+.fortbuilder { display: grid; grid-template-columns: auto 1fr; gap: 14px; width: min(1100px, 100%); align-items: start; --ft: min(17vw, 86px); }
+@media (max-width: 860px) { .fortbuilder { grid-template-columns: 1fr; } }
+.fortgrid { display: grid; width: max-content; grid-template-columns: repeat(5, var(--ft)); grid-template-rows: repeat(3, var(--ft)); background-size: cover; background-position: center; position: relative;
+  box-shadow: 0 0 0 3px #2a2116, 0 0 0 6px #5b4527, 0 12px 30px rgba(0,0,0,.6); border-radius: 4px; margin: 6px auto; }
+.fortgrid::before { content: ""; position: absolute; inset: 0; background: rgba(8,9,12,.3); pointer-events: none; }
+.forttile { position: relative; width: var(--ft); height: var(--ft); border: 1px solid rgba(255,255,255,.1); background: transparent; padding: 0; cursor: pointer; }
+.forttile:hover { background: rgba(240,200,105,.14); }
+.forttile.moat { background: linear-gradient(160deg, #123a52, #0b2537 60%, #0e3046); box-shadow: inset 0 0 14px rgba(0,0,0,.7); }
+.forttile .rowlbl { position: absolute; right: 3px; bottom: 1px; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.35); }
+.forttile .trapmark { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: #ffd68c; border: 1px dashed #ffd68c; border-radius: 5px; padding: 2px 4px; background: rgba(0,0,0,.45); }
+.fortpiece { position: absolute; inset: 8%; border-radius: 10%; background-size: cover; background-position: center; border: 2px solid #8a7a62; box-shadow: 0 0 0 2px var(--me), 0 4px 10px rgba(0,0,0,.6); }
+.fortpiece.life { border-radius: 50%; border-color: var(--me); }
+.fortpiece.life span { position: absolute; left: 50%; top: -14%; transform: translateX(-50%); width: 30%; height: 30%; display: grid; place-items: center; color: #ffd76a; background: rgba(20,16,6,.85); border: 1px solid #ffd76a; border-radius: 50%; }
+.fortpiece.moving { box-shadow: 0 0 0 3px #fff, 0 0 22px rgba(255,255,255,.7); animation: pulse 0.8s infinite alternate; }
+.fortmeter { height: 8px; border-radius: 4px; background: #2a2f3b; overflow: hidden; margin: -2px 0 8px; }
+.fortmeter i { display: block; height: 100%; background: linear-gradient(90deg, #e9bf5e, #b98a2c); }
+.forthint { color: var(--muted); font-size: 13px; margin: 6px 0; }
+.fortfield { text-align: center; color: var(--muted); font-size: 11px; letter-spacing: .05em; }
+.fortpalette { display: flex; flex-direction: column; gap: 6px; }
+.fortpick { display: flex; gap: 10px; align-items: center; text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+.fortpick.on { border-color: var(--gold); background: #2c2617; }
+.fortpick .pic { width: 46px; height: 46px; flex: none; border-radius: 8px; background-size: cover; background-position: center; }
+.fortpick .pic.water { background: linear-gradient(160deg, #123a52, #0b2537 60%, #0e3046); }
+.fortpick .txt { display: flex; flex-direction: column; min-width: 0; }
+.fortpick .txt b { font-size: 13.5px; }
+.fortpick .pts { font-size: 11px; color: var(--gold); }
+.fortpick small { color: var(--muted); font-size: 11.5px; line-height: 1.25; }

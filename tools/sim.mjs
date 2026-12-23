@@ -31,8 +31,8 @@ for (const a of F) for (const b of F) {
     const s = newGame({ seed, factions: [a, b], decks });
     const rng = seededRandom(seed);
     const turns = [];
-    let lastHow = null, built = false;
-    while (!s.over && s.turn < 80) turns.push(botTurn(s, { level: lv[s.active], rng, onEvents: (ev) => { for (const e of ev) { if (e.e === 'damage') lastHow = e.how; if (e.e === 'colossus') built = true; } } }));
+    let lastHow = null, built = false, timeUp = false;
+    while (!s.over && s.turn < 80) turns.push(botTurn(s, { level: lv[s.active], rng, onEvents: (ev) => { for (const e of ev) { if (e.e === 'damage') lastHow = e.how; if (e.e === 'colossus') built = true; if (e.e === 'win' && e.how === 'time') timeUp = true; } } }));
     const r = replay({ seed, factions: [a, b], decks }, turns);
     if (JSON.stringify(r) !== JSON.stringify(s)) { console.error('REPLAY MISMATCH', a, b, seed); process.exit(1); }
     games++;
@@ -42,7 +42,7 @@ for (const a of F) for (const b of F) {
     const w = s.winner, wf = [a, b][w];
     seats[w]++;
     byLevel[lv[w]] = (byLevel[lv[w]] || 0) + 1;
-    const key = lastHow === 'clock' ? 'siege clock' : wf === 'fs' || [a, b][1 - w] !== 'fs' ? 'King killed' : 'Synapses destroyed';
+    const key = timeUp ? 'on damage after the last round' : [a, b][1 - w] !== 'fs' ? 'King killed' : 'Synapses destroyed';
     how[key] = (how[key] || 0) + 1;
     const mk = a === b ? `${a} mirror` : [a, b].sort().join(' v ');
     wins[mk] = wins[mk] || {}; wins[mk][wf] = (wins[mk][wf] || 0) + 1;

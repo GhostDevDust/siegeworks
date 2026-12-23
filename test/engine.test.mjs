@@ -2,25 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newGame, apply, clone, replay, unitAt, hpOf, atkOf, moveTargets, attackTargets, playTargets, legalActions, canDock,
-  previewEnd, deckProblem, coreOf, lifePieces, RULES, _test,
+  previewEnd, deckProblem, coreOf, lifePieces, fortProblem, fortCost, fogFor, isMoat, lifeShare, RULES, _test,
 } from '../src/engine.js';
-import { DECKS, CARDS, COLOSSUS } from '../src/cards.js';
+import { DECKS, CARDS, COLOSSUS, DEFAULT_FORTS, FORT_BUDGET } from '../src/cards.js';
 import { botTurn, seededRandom, HARD_DECKS, deckForLevel } from '../src/bot.js';
 
 const { spawn } = _test;
-// A game with empty hands, so each test builds exactly the position it needs (Kings and Synapses are already placed)
-function blank(f0 = 'bb', f1 = 'mc') {
-  const s = newGame({ seed: 1, factions: [f0, f1] });
+// A game with empty hands and bare fortresses (just the Kings and Synapses), so each test builds the position it needs
+const bare = (f) => ({ life: DEFAULT_FORTS[f].life, pieces: [] });
+function blank(f0 = 'bb', f1 = 'mc', forts = [bare(f0), bare(f1)]) {
+  const s = newGame({ seed: 1, factions: [f0, f1], forts });
   for (const P of s.players) { P.hand = []; P.cmd = 10; }
   return s;
 }
 const ready = (u) => { u.fresh = false; return u; };
 const end = (s) => apply(s, { t: 'end', keep: -1 });
 
-test('a new game puts the Kings and Synapses on the board and deals 5 cards', () => {
+test('a new game puts the Kings, Synapses and fortresses on the board, deals 5 cards and 12 Command', () => {
   const s = newGame({ seed: 42, factions: ['bb', 'fs'] });
   assert.equal(s.players[0].hand.length, 5);
-  assert.equal(s.players[0].cmd, 3);
+  assert.equal(s.players[0].cmd, RULES.cmd);
+  assert.equal(unitAt(s, 5, 2).card, 'f_tower', "Bloodbath's default Watchtower");
+  assert.ok(s.traps.some((t) => t.owner === 1), 'Farsiders brought hidden traps');
   assert.equal(unitAt(s, 6, 2).card, 'bb_king');
   assert.deepEqual(lifePieces(s, 1).map((u) => [u.r, u.c]), [[0, 0], [0, 2], [0, 4]]);
   const m = newGame({ seed: 2, factions: ['mc', 'bb'] });
@@ -133,7 +136,7 @@ test('The Colossus: parts arrive as vehicles, dock a turn later, and four make t
   apply(s, { t: 'dock', u: legs.uid });
   assert.equal(unitAt(s, 5, 1), null);
   assert.deepEqual(core.docked, ['mc_legs']);
-  assert.equal(core.maxHp, 14);
+  assert.equal(core.maxHp, CARDS.mc_core.hp + 4);
   assert.equal(core.move.n, 2, 'March 2 with legs');
   for (const [i, c] of [[0, 2], [0, 3]]) apply(s, { t: 'play', i, r: 5, c });
   for (const u of s.units.filter((u) => u.owner === 0 && CARDS[u.card].form === 'component')) { u.fresh = false; apply(s, { t: 'dock', u: u.uid }); }
@@ -207,14 +210,65 @@ test('A Bomb Cart explodes when destroyed; Medusa turns the closest enemy to sto
   assert.ok(rocket.disabledUntil > s.turn, 'petrified for the enemy turn');
 });
 
-test('The siege clock starts eating Kings on turn ' + RULES.clock, () => {
-  const s = blank();
-  s.players[0].turns = RULES.clock - 1; s.players[1].turns = RULES.clock - 2;
-  const core = coreOf(s, 1), kyros = unitAt(s, 6, 2);
+test(`After ${RULES.rounds} rounds the side with more of its King's health left wins`, () => {
+  const s = blank('bb', 'mc');
+  s.players[0].turns = RULES.rounds; s.players[1].turns = RULES.rounds - 1;
+  end(s); // player 1 ends their last turn; player 2 starts their last
+  assert.equal(s.over, false);
+  coreOf(s, 1).dmg = 4;
   end(s);
-  assert.equal(core.dmg, 0);
+  assert.equal(s.over, true);
+  assert.equal(s.winner, 0, 'the Core lost half its health, Kyros none');
+  assert.ok(lifeShare(s, 0) > lifeShare(s, 1));
+});
+
+test('fortress rules: budget, rows, and room left to play cards', () => {
+  for (const f of ['bb', 'fs', 'mc']) {
+    assert.equal(fortProblem(f, DEFAULT_FORTS[f]), null, f);
+    assert.ok(fortCost(DEFAULT_FORTS[f]) <= FORT_BUDGET);
+  }
+  assert.match(fortProblem('bb', { life: [[0, 2]], pieces: [['f_nest', 0, 0], ['f_nest', 0, 1], ['f_tower', 1, 2]] }), /Over budget/);
+  assert.match(fortProblem('bb', { life: [[1, 2]], pieces: [] }), /King starts in your Keep row/);
+  assert.match(fortProblem('bb', { life: [[0, 2]], pieces: [['f_wall', 2, 1]] }), /Keep or Wall row/);
+  assert.match(fortProblem('bb', { life: [[0, 2]], pieces: [['f_palisade', 1, 0], ['f_palisade', 1, 1], ['f_palisade', 1, 2], ['f_palisade', 1, 3]] }), /2 open tiles in your Wall row/);
+  assert.match(fortProblem('fs', { life: [[0, 0], [0, 2]], pieces: [] }), /three Synapses/);
+  assert.equal(fortProblem('fs', { life: [[0, 0], [1, 2], [0, 4]], pieces: [['f_moat', 2, 2], ['f_snare', 1, 1]] }), null);
+});
+
+test('hidden traps spring on the first enemy to stop on them; the bot plans without seeing them', () => {
+  const s = blank('bb', 'mc', [bare('bb'), { life: [[0, 2]], pieces: [['f_spikes', 2, 1], ['f_snare', 2, 3]] }]);
+  assert.equal(fogFor(s, 0).traps.length, 0, "player 1 can't see player 2's traps");
+  assert.equal(fogFor(s, 1).traps.length, 2);
+  const raider = ready(spawn(s, 0, 'bb_raider', 3, 1));
+  apply(s, { t: 'move', u: raider.uid, r: 2, c: 1 });
+  assert.equal(raider.dmg, 3, 'Spike Trap: 3 damage');
+  assert.equal(s.traps.length, 1, 'used up');
+  const harpy = ready(spawn(s, 0, 'bb_harpy', 4, 3));
+  apply(s, { t: 'move', u: harpy.uid, r: 2, c: 3 });
+  assert.equal(harpy.dmg, 0, 'fliers pass over');
+  harpy.r = 3; harpy.moved = false;
+  const hop = ready(spawn(s, 0, 'bb_hoplite', 3, 3));
+  harpy.r = 4;
+  apply(s, { t: 'move', u: hop.uid, r: 2, c: 3 });
+  assert.equal(hop.dmg, 1);
+  assert.ok(hop.disabledUntil > s.turn + 2, 'Snare: stuck through its next turn');
+});
+
+test('moats block walking; your own Gatehouse lets you through; boiling oil scalds attackers', () => {
+  const s = blank('bb', 'mc', [{ life: [[0, 2]], pieces: [['f_moat', 2, 2], ['f_gate', 1, 1]] }, { life: [[0, 2]], pieces: [['f_oil', 1, 3]] }]);
+  assert.ok(isMoat(s, 4, 2));
+  const raider = ready(spawn(s, 0, 'bb_raider', 5, 2));
+  assert.ok(!moveTargets(s, raider).some(([r, c]) => (r === 4 || r === 3) && c === 2), 'can’t wade through the moat');
+  const hop = ready(spawn(s, 0, 'bb_hoplite', 6, 1));
+  hop.move = { k: 'march', n: 2 };
+  assert.ok(moveTargets(s, hop).some(([r, c]) => r === 4 && c === 1), 'through its own gate');
+  const enemy = ready(spawn(s, 1, 'mc_rivet', 4, 1));
+  enemy.move = { k: 'march', n: 2 }; s.active = 1;
+  assert.ok(!moveTargets(s, enemy).some(([r, c]) => r === 6 && c === 1), 'enemies have to break the gate');
+  s.active = 0;
+  const near = ready(spawn(s, 0, 'bb_raider', 2, 3));
   end(s);
-  assert.equal(kyros.dmg, 1);
+  assert.equal(near.dmg, 2, 'boiling oil');
 });
 
 test('A friend can join an online match after the first turn, with their own deck', () => {
@@ -222,9 +276,10 @@ test('A friend can join an online match after the first turn, with their own dec
   end(s);
   assert.equal(s.awaitingJoin, true);
   const deck = [...DECKS.fs.slice(0, 19), 'w_trebuchet'];
-  apply(s, { t: 'join', faction: 'fs', name: 'Jeff', deck });
+  apply(s, { t: 'join', faction: 'fs', name: 'Jeff', deck, fort: { life: [[0, 1], [0, 2], [0, 3]], pieces: [['f_moat', 2, 0]] } });
+  assert.ok(isMoat(s, 2, 0), "Jeff's fortress is built on his side");
   assert.equal(s.active, 1);
-  assert.equal(s.players[1].hand.length, 5);
+  assert.equal(s.players[1].hand.length, 5 + RULES.p2Draw, 'going second: an extra card');
   assert.equal(lifePieces(s, 1).length, 3);
   assert.ok([...s.players[1].deck, ...s.players[1].hand].includes('w_trebuchet'));
 });

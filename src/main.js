@@ -1,6 +1,6 @@
 // Siegeworks in the browser: menus, the board, input, animations, and the three ways to play
 // (the bot, pass and play, and a friend by link).
-import { CARDS, FACTIONS, COLOSSUS, DECKS, RARITY_MAX, RARITY_NAMES } from './cards.js';
+import { CARDS, FACTIONS, COLOSSUS, DECKS, RARITY_MAX, RARITY_NAMES, FORT_BUDGET, FORT_PIECES, DEFAULT_FORTS } from './cards.js';
 import * as E from './engine.js';
 import { botTurn, deckForLevel } from './bot.js';
 import * as L from './link.js';
@@ -52,6 +52,7 @@ function showTitle() {
       h('button.btn.primary', { onclick: () => showSetup('link') }, 'Play a friend', h('small', {}, 'Take your turn, send a link, they send one back')),
       h('button.btn', { onclick: () => showSetup('bot') }, 'Play the bot', h('small', {}, 'Practice against the computer')),
       h('button.btn', { onclick: () => showSetup('hotseat') }, 'Pass and play', h('small', {}, 'Two players on one screen')),
+      h('button.btn', { onclick: () => showFort() }, 'Your fortress', h('small', {}, 'Build the walls, towers and traps you start every match with')),
       h('button.btn', { onclick: () => showDecks() }, 'Your decks', h('small', {}, (() => { const c = PF.collectionCount(G.profile); return `${c.have} of ${c.max} cards collected · win cards by playing`; })())),
       h('button.btn', { onclick: showRules }, 'How to play')),
     saved.length ? matchList(saved) : null,
@@ -130,14 +131,15 @@ function showSetup(mode) {
     if (st.nameA) localStorage.setItem(NAME_KEY, st.nameA.trim());
     const seed = (Math.random() * 2 ** 31) | 0;
     if (mode === 'link') {
-      const rec = L.newRecord({ seed, faction: st.a, name: st.nameA.trim() || 'Player 1', deck: PF.deckFor(G.profile, st.a) });
+      const rec = L.newRecord({ seed, faction: st.a, name: st.nameA.trim() || 'Player 1', deck: PF.deckFor(G.profile, st.a), fort: PF.fortFor(G.profile, st.a) });
       L.saveMatch(rec, 0, { seen: 0 });
       startLink(rec, 0);
     } else {
       const b = st.b === 'random' ? ['bb', 'fs', 'mc'][Math.floor(Math.random() * 3)] : st.b;
       const names = mode === 'bot' ? [st.nameA.trim() || 'You', `${FACTIONS[b].name} bot`] : [st.nameA.trim() || 'Player 1', st.nameB.trim() || 'Player 2'];
       const decks = mode === 'bot' ? [PF.deckFor(G.profile, st.a), deckForLevel(G.level, b)] : [null, null];
-      startLocal({ mode, factions: [st.a, b], names, seed, decks, level: G.level });
+      const forts = [PF.fortFor(G.profile, st.a), DEFAULT_FORTS[b]];
+      startLocal({ mode, factions: [st.a, b], names, seed, decks, forts, level: G.level });
     }
   };
   draw();
@@ -159,16 +161,16 @@ function showJoin(rec) {
       h('button.btn.primary', { disabled: !st.f, onclick: () => {
         const name = st.name.trim() || 'Player 2';
         localStorage.setItem(NAME_KEY, name);
-        startLink(rec, 1, { join: { t: 'join', faction: st.f, name, deck: PF.deckFor(G.profile, st.f) } });
+        startLink(rec, 1, { join: { t: 'join', faction: st.f, name, deck: PF.deckFor(G.profile, st.f), fort: PF.fortFor(G.profile, st.f) } });
       } }, st.f ? 'Join and take my turn' : 'Pick a faction'))));
   draw();
 }
 
 // ================= starting games =================
-function startLocal({ mode, factions, names, seed, decks = [null, null], level = G.level }) {
-  G.mode = mode; G.setup = { mode, factions, names, decks, level };
+function startLocal({ mode, factions, names, seed, decks = [null, null], forts = [null, null], level = G.level }) {
+  G.mode = mode; G.setup = { mode, factions, names, decks, forts, level };
   G.level = level; G.matchKey = 'b' + seed;
-  G.s = E.newGame({ seed, factions, names, decks });
+  G.s = E.newGame({ seed, factions, names, decks, forts });
   G.human = mode === 'bot' ? [true, false] : [true, true];
   G.view = 0; G.seat = 0; G.rec = null;
   beginGame();
@@ -250,11 +252,13 @@ function buildGame() {
     tiles.push(t); board.append(t);
   }
   const tokens = h('div.tokens'), fx = h('div.fx');
+  const ground = { top: h('div.ground.top'), mid: h('div.ground.mid'), bottom: h('div.ground.bottom') };
+  board.prepend(ground.top, ground.mid, ground.bottom);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'threats');
   board.append(tokens, svg, fx);
   const el = G.el = {
-    board, tiles, tokens, fx, svg,
+    board, tiles, tokens, fx, svg, ground,
     oppWho: h('div.who'), oppPills: h('div.pills'),
     enemyKeep: h('div.keepbar.enemy', { onclick: () => onLifeBar(1 - G.view) }), myKeep: h('div.keepbar.mine', { onclick: () => onLifeBar(G.view) }),
     strip: h('div.strip-info', { onclick: openInfoModal }), info: h('div.info'), log: h('div.log'),
@@ -296,7 +300,7 @@ function render() {
     h('div', {}, h('b', {}, Q.joined ? Q.name : 'Waiting for a friend'), h('small', {}, qf ? FACTIONS[qf].name : 'Not joined yet')));
   const turnTxt = s.over ? 'Game over' : s.awaitingJoin ? 'Waiting to join' : s.active === me ? (G.mode === 'hotseat' ? `${P.name}'s turn` : 'Your turn') : `${nameOf(s.active)}'s turn`;
   G.el.oppPills.replaceChildren(
-    h('span.pill.turn-ind', {}, turnTxt, ` · round ${Math.max(1, Math.ceil(s.turn / 2))}`),
+    h('span.pill.turn-ind', { title: `A match lasts ${E.RULES.rounds} rounds. If no King falls, the side with more of its King's health left wins.` }, turnTxt, ` · round ${Math.min(E.RULES.rounds, Math.max(1, Math.ceil(s.turn / 2)))} of ${E.RULES.rounds}`),
     h('span.pill', { title: 'Cards in their hand' }, 'Hand ', h('b', {}, Q.hand.length)),
     h('span.pill', { title: 'Their deck / discard pile' }, 'Deck ', h('b', {}, Q.deck.length), ' / ', Q.discard.length),
     h('span.pill', { title: 'Their leader power charges' }, 'Power ', h('b', {}, `${Q.charge}/${E.CHARGE}`)));
@@ -304,12 +308,18 @@ function render() {
   lifeBar(G.el.enemyKeep, foe); lifeBar(G.el.myKeep, me);
   // what's selected
   const hl = highlights();
+  // the ground: each side's half is painted in its faction's colours
+  G.el.ground.top.className = `ground top g-${Q.faction || 'none'}`;
+  G.el.ground.bottom.className = `ground bottom g-${P.faction || 'none'}`;
   // tiles
   for (const t of G.el.tiles) {
     const sr = +t.dataset.sr, sc = +t.dataset.sc, [r, c] = fromScreen(sr, sc);
     const zone = sr <= 2 ? 'foe' : sr >= 4 ? 'mine' : 'mid';
     let cls = `tile ${zone}${(sr + sc) % 2 ? ' alt' : ''}`;
     if (E.RELICS.some(([rr, cc]) => rr === r && cc === c)) cls += ' relic';
+    if (E.isMoat(s, r, c)) cls += ' moat';
+    const trap = s.traps.find((x) => x.r === r && x.c === c && x.owner === me);
+    if (trap && G.mode !== 'hotseat') cls += ' mytrap ' + trap.id;
     const k = r * E.W + c;
     if (hl.target.has(k)) cls += ' target';
     if (hl.move.has(k)) cls += ' move';
@@ -321,7 +331,11 @@ function render() {
     t.style.left = sc * T + 'px'; t.style.top = sr * T + 'px';
     t.style.setProperty('--hl', hl.color);
     const lbl = sc === 4 ? ['Keep', 'Wall', 'Front', 'Field', 'Front', 'Wall', 'Keep'][sr] : '';
-    if (t.dataset.lbl !== lbl) { t.dataset.lbl = lbl; t.replaceChildren(lbl ? h('span.rowlbl', {}, lbl) : ''); }
+    const key = lbl + (trap && G.mode !== 'hotseat' ? trap.id : '');
+    if (t.dataset.key !== key) {
+      t.dataset.key = key;
+      t.replaceChildren(...[lbl ? h('span.rowlbl', {}, lbl) : null, trap && G.mode !== 'hotseat' ? h('span.trapmark', { title: `Your hidden ${CARDS[trap.id].name}: ${CARDS[trap.id].text}` }, trap.id === 'f_snare' ? 'snare' : 'spikes') : null].filter(Boolean));
+    }
   }
   // units
   const seen = new Set();
@@ -345,9 +359,13 @@ function lifeBar(bar, p) {
   const s = G.s, P = s.players[p], who = p === G.view ? 'Your' : P.joined ? `${P.name}'s` : 'Their';
   const lives = E.lifePieces(s, p);
   if (!P.joined) { bar.replaceChildren(h('span.lbl', {}, 'Waiting for your friend to join')); return; }
+  const share = Math.round(E.lifeShare(s, p) * 100);
+  bar.style.setProperty('--share', Math.min(100, share) + '%');
+  bar.title = `${share}% of ${p === G.view ? 'your' : 'their'} King's health left. If the ${E.RULES.rounds} rounds run out, the higher share wins.`;
   if (P.faction === 'fs') {
     bar.replaceChildren(h('span.ic', { html: ICONS.hive }), h('span.lbl', {}, p === G.view ? 'Your Hivemind' : 'Hivemind'),
-      ...lives.map((u) => h('span.hp' + (E.hpOf(u) <= 3 ? '.low' : ''), { title: 'Synapse' }, `${E.hpOf(u)}`)), ...(lives.length ? [] : [h('span.hp.low', {}, 'gone')]));
+      ...lives.map((u) => h('span.hp' + (E.hpOf(u) <= 3 ? '.low' : ''), { title: 'Synapse' }, `${E.hpOf(u)}`)), ...(lives.length ? [] : [h('span.hp.low', {}, 'gone')]),
+      h('span.share', {}, share + '%'));
     return;
   }
   const k = lives[0];
@@ -355,6 +373,7 @@ function lifeBar(bar, p) {
   const name = k.docked ? (k.kw.colossus ? 'The Colossus' : 'Colossus Core') : CARDS[k.card].name;
   const kids = [h('span.ic', { html: ICONS.crown }), h('span.lbl', {}, p === G.view ? `Your King: ${name}` : name), h('span.hp' + (E.hpOf(k) <= 4 ? '.low' : ''), {}, `${E.hpOf(k)}/${k.maxHp} HP`)];
   if (k.docked && !k.kw.colossus) kids.push(h('span.parts', { title: 'Colossus parts docked' }, `parts ${COLOSSUS.filter((id) => k.docked.includes(id)).length}/4`));
+  kids.push(h('span.share', {}, share + '%'));
   bar.replaceChildren(...kids);
 }
 
@@ -368,7 +387,7 @@ function drawTok(el, u, threat) {
   const ready = myTurn() && u.owner === s.active && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canDock(s, u));
   const done = u.owner === s.active && !u.kw.sentry && !u.fresh && (u.attacked || (u.moved && !E.attackTargets(s, u).length && !E.canDock(s, u)));
   const sel = G.sel && (G.sel.uid === u.uid || (G.sel.kind === 'card2' && G.sel.r === u.r && G.sel.c === u.c));
-  el.className = `tok ${mine ? 'me' : 'foe'} ${u.kind}${ready ? ' ready' : ''}${done ? ' done' : ''}${sel ? ' sel' : ''}${E.isDisabled(s, u) ? ' disabled' : ''}${u.kw.king ? ' king' : ''}${u.kw.synapse ? ' synapse' : ''}${u.docked ? ' core' : ''}${u.kw.colossus ? ' colossus' : ''}`;
+  el.className = `tok ${mine ? 'me' : 'foe'} ${u.kind}${CARDS[u.card].form === 'fort' ? ' fort' : ''}${ready ? ' ready' : ''}${done ? ' done' : ''}${sel ? ' sel' : ''}${E.isDisabled(s, u) ? ' disabled' : ''}${u.kw.king ? ' king' : ''}${u.kw.synapse ? ' synapse' : ''}${u.docked ? ' core' : ''}${u.kw.colossus ? ' colossus' : ''}`;
   const icons = [];
   if (u.kw.sentry) icons.push(h('span.ic.sentry', { title: 'Sentry', html: ICONS.sentry }));
   if (u.shield) icons.push(h('span.ic.shield', { title: 'Shield', html: ICONS.shield }));
@@ -906,6 +925,23 @@ async function animate(events, { replay }) {
         await wait(450);
         break;
       }
+      case 'trap': {
+        const p = center(e.r, e.c);
+        fxAt('flash die', p.x, p.y, T * 1.4);
+        float(e.id === 'f_snare' ? 'Snared!' : 'Spikes!', p.x, p.y - T / 2, 'info');
+        log(sideCls(e.owner), `${N(e.uid)} steps on a hidden ${CARDS[e.id].name}`);
+        sfx('hit');
+        await wait(500);
+        break;
+      }
+      case 'oil': {
+        const p = center(e.r, e.c);
+        fxAt('flash', p.x, p.y, T * 3);
+        log('', 'Boiling oil pours down from the walls');
+        sfx('boom');
+        await wait(350);
+        break;
+      }
       case 'clock': {
         const p = tokPointDom(e.uid);
         if (p) float('The siege drags on', p.x, p.y - T / 2, 'info');
@@ -973,10 +1009,15 @@ function showResult() {
   const won = me != null && w === me;
   const headline = me == null ? `${s.players[w].name} wins` : won ? 'Victory' : 'Defeat';
   sfx(me == null || won ? 'win' : 'lose');
+  const timeUp = E.lifePieces(s, 1 - w).length && E.RULES.rounds * 2 <= s.turn;
+  const pct = (p) => Math.round(E.lifeShare(s, p) * 100);
   const how = loser.faction === 'fs' ? 'wiped out the Hivemind' : loser.faction === 'mc' ? 'brought down the Colossus Core' : 'killed Kyros the Red';
+  const line = timeUp
+    ? `${E.RULES.rounds} rounds are up. ${s.players[w].name}'s King came through with ${pct(w)}% of its health against ${pct(1 - w)}%.`
+    : `${s.players[w].name}'s ${FACTIONS[s.players[w].faction].name} ${how} in round ${Math.ceil(s.turn / 2)}.`;
   const kids = [h('img', { src: leaderUrl(s.players[w].faction), style: { width: '110px', height: '110px', borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--gold)' } }),
     h('div.big', {}, headline),
-    h('p', {}, `${s.players[w].name}'s ${FACTIONS[s.players[w].faction].name} ${how} in round ${Math.ceil(s.turn / 2)}.`)];
+    h('p', {}, line)];
   // cards won: 3 for a win, 1 for a loss (bot and friend matches)
   if (me != null) {
     const got = PF.grantRewards(G.profile, s.players[me].faction, won, G.matchKey);
@@ -988,11 +1029,94 @@ function showResult() {
     } else if (got === null) kids.push(h('p', { style: { color: 'var(--muted)', fontSize: '13px' } }, 'You already collected the cards for this match.'));
   }
   kids.push(h('div.row', { style: { justifyContent: 'center' } },
-    G.setup ? h('button.btn.primary', { onclick: () => startLocal({ ...G.setup, decks: G.setup.mode === 'bot' ? [PF.deckFor(G.profile, G.setup.factions[0]), G.setup.decks[1]] : G.setup.decks, seed: (Math.random() * 2 ** 31) | 0 }) }, 'Rematch') : null,
+    G.setup ? h('button.btn.primary', { onclick: () => startLocal({ ...G.setup, decks: G.setup.mode === 'bot' ? [PF.deckFor(G.profile, G.setup.factions[0]), G.setup.decks[1]] : G.setup.decks, forts: [PF.fortFor(G.profile, G.setup.factions[0]), G.setup.forts[1]], seed: (Math.random() * 2 ** 31) | 0 }) }, 'Rematch') : null,
     me != null ? h('button.btn', { onclick: () => showDecks(s.players[me].faction) }, 'Your decks') : null,
     h('button.btn', { onclick: () => closeOverlays() }, 'Look at the board'),
     h('button.btn', { onclick: showTitle }, 'Main menu')));
   overlay(h('div.dialog.result', {}, kids));
+}
+
+// ================= the fortress =================
+// What you start every match with: your King (or Synapses) and the walls, towers and traps you built, on your three rows
+function showFort(faction = 'bb') {
+  G.mode = null; G.el = null;
+  closeOverlays();
+  const P = G.profile;
+  let fort = PF.fortFor(P, faction);
+  let pick = 'f_wall'; // the piece being placed, or 'life' to move the King / a Synapse
+  let moving = -1;
+  const lifeId = faction === 'bb' ? 'bb_king' : faction === 'mc' ? 'mc_core' : 'fs_synapse';
+  const at = (rel, c) => {
+    const li = fort.life.findIndex(([r, cc]) => r === rel && cc === c);
+    if (li >= 0) return { life: li };
+    const pi = fort.pieces.findIndex(([, r, cc]) => r === rel && cc === c);
+    return pi >= 0 ? { piece: pi, id: fort.pieces[pi][0] } : null;
+  };
+  const tryFort = (next, okMsg) => {
+    const bad = E.fortProblem(faction, next);
+    if (bad) { toast(bad, 'info'); return false; }
+    fort = next; if (okMsg) sfx('click');
+    return true;
+  };
+  const onTileClick = (rel, c) => {
+    const here = at(rel, c);
+    const next = structuredClone(fort);
+    if (moving >= 0) { // put the King / Synapse down here
+      if (here) { moving = here.life ?? -1; draw(); return; }
+      next.life[moving] = [rel, c];
+      if (tryFort(next, true)) moving = -1;
+      draw(); return;
+    }
+    if (here && here.life != null) { moving = here.life; draw(); return; }
+    if (here) { next.pieces.splice(here.piece, 1); fort = next; sfx('click'); draw(); return; } // take it out
+    next.pieces.push([pick, rel, c]);
+    tryFort(next, true);
+    draw();
+  };
+  const draw = () => {
+    const cost = E.fortCost(fort), bad = E.fortProblem(faction, fort);
+    const grid = h('div.fortgrid.g-' + faction);
+    for (const rel of [2, 1, 0]) for (let c = 0; c < E.W; c++) {
+      const here = at(rel, c);
+      const tile = h('button.forttile' + (rel === 0 ? '.keep' : rel === 1 ? '.wall' : '.front'), { onclick: () => onTileClick(rel, c) });
+      if (c === 4) tile.append(h('span.rowlbl', {}, ['Keep', 'Wall', 'Front'][rel]));
+      if (here && here.life != null) tile.append(h('div.fortpiece.life' + (moving === here.life ? '.moving' : ''), { style: { backgroundImage: `url(${artUrl(lifeId)})` } }, h('span', { html: faction === 'fs' ? ICONS.hive : ICONS.crown })));
+      else if (here) {
+        const d = CARDS[here.id];
+        if (d.terrain === 'moat') tile.classList.add('moat');
+        else if (d.trap) tile.append(h('span.trapmark', {}, here.id === 'f_snare' ? 'snare' : 'spikes'));
+        else tile.append(h('div.fortpiece', { style: { backgroundImage: `url(${artUrl(here.id)})` }, title: d.name }));
+      }
+      grid.append(tile);
+    }
+    const palette = FORT_PIECES.map((id) => {
+      const d = CARDS[id];
+      return h('button.fortpick' + (pick === id && moving < 0 ? '.on' : ''), { onclick: () => { pick = id; moving = -1; draw(); } },
+        h('div.pic' + (d.terrain ? '.water' : ''), { style: d.terrain ? {} : { backgroundImage: `url(${artUrl(id)})` } }),
+        h('div.txt', {}, h('b', {}, d.name), h('span.pts', {}, `${d.fort} pt${d.fort > 1 ? 's' : ''}`), h('small', {}, d.text)));
+    });
+    const y = window.scrollY;
+    app.replaceChildren(h('div.screen', {},
+      h('h1.logo', { style: { fontSize: 'clamp(30px,6vw,48px)' } }, 'YOUR FORTRESS'),
+      h('p.tagline', {}, `Every match starts with this already built on your side of the map. ${FORT_BUDGET} points to spend. Traps are hidden from your opponent.`),
+      factionChips(faction, (f) => showFort(f)),
+      h('div.fortbuilder', {},
+        h('div.panel', {},
+          h('h3', {}, `${FACTIONS[faction].name} fortress: ${cost}/${FORT_BUDGET} points`),
+          h('div.fortmeter', {}, h('i', { style: { width: Math.min(100, cost / FORT_BUDGET * 100) + '%' } })),
+          h('p.forthint', {}, moving >= 0 ? `Tap a tile to move your ${faction === 'fs' ? 'Synapse' : 'King'}.` : `Tap a tile to build a ${CARDS[pick].name} there. Tap something you built to take it down. Tap your ${faction === 'fs' ? 'Synapses' : 'King'} to move ${faction === 'fs' ? 'one' : 'him'}.`),
+          h('div.fortfield', {}, h('span', {}, 'the Field, then the enemy, are this way ↑')),
+          grid,
+          bad ? h('p', { style: { color: '#ff9b8f', fontSize: '13px' } }, bad) : h('p', { style: { color: 'var(--good)', fontSize: '13px' } }, 'Ready. Save it to use it in your next match.')),
+        h('div.panel.fortpalette', {}, h('h3', {}, 'Build'), palette)),
+      h('div.actionbar', {},
+        h('button.btn', { onclick: showTitle }, 'Back'),
+        h('button.btn', { onclick: () => { fort = structuredClone(DEFAULT_FORTS[faction]); moving = -1; draw(); } }, 'Default'),
+        h('button.btn', { onclick: () => { fort = { life: fort.life, pieces: [] }; moving = -1; draw(); } }, 'Clear'),
+        h('button.btn.primary', { disabled: !!bad, onclick: () => { P.forts[faction] = structuredClone(fort); PF.saveProfile(P); toast('Fortress saved. Your next match starts with it.', 'info'); } }, 'Save fortress'))));
+    window.scrollTo(0, y);
+  };
+  draw();
 }
 
 // ================= decks =================
@@ -1069,25 +1193,30 @@ function showRules() {
   const sw = (v) => h('span.swatch', { style: { background: `var(--${v})` } });
   const ov = overlay(h('div.dialog.rules', {},
     h('h2', {}, 'How to play'),
-    h('p', {}, 'Kill the enemy King before they kill yours. You each take a turn, then hand it over: in person, against the bot, or by sending a link.'),
+    h('p', {}, `Kill the enemy King before they kill yours. You each take a turn, then hand it over: in person, against the bot, or by sending a link. A match lasts ${E.RULES.rounds} rounds at most: if no King has fallen by then, the side with more of its King’s health left (as a share of what it started with) wins.`),
     h('h3', {}, 'Each side wins differently'),
     h('ul', {},
       h('li', {}, h('b', {}, 'Bloodbath: '), 'their King, Kyros the Red, is a fighter. Units next to him get +1 ATK, so he leads from the front, and if he falls they lose.'),
       h('li', {}, h('b', {}, 'Farsiders: '), 'no King. A Hivemind of three Synapses in their back row. Destroy them all to win. Each one that dies gives the rest of the swarm +1 ATK, and they can grow new ones.'),
       h('li', {}, h('b', {}, 'Mech: '), 'their King is the Colossus Core. Its four parts (Legs, Hull, Drill Arm, Cannon Arm) arrive as vehicles in the Wall row and dock onto the Core a turn later. With all four it becomes the Colossus: huge, with a Titan Beam that hits anything within 4. Kill the parts before they dock, or the Core before it grows.')),
+    h('h3', {}, 'Your fortress'),
+    h('ul', {},
+      h('li', {}, `Before you play, build your fortress (main menu: Your fortress). You get ${FORT_BUDGET} points for walls, watchtowers, a gatehouse your own units walk through, boiling oil, war banners, catapult nests, moats and hidden traps, and you choose where your King (or Synapses) stands.`),
+      h('li', {}, 'It is already built on your side of the map when any match starts, whether you challenge someone or they challenge you.'),
+      h('li', {}, 'Traps are hidden from your opponent until something steps on them. Fliers pass over traps and moats.')),
     h('h3', {}, 'The board'),
     h('ul', {},
       h('li', {}, 'Your three rows are at the bottom: Front, Wall and Keep. Theirs mirror them at the top. The middle row is the Field.'),
       h('li', {}, 'Hold a gold Relic in the Field (have a unit on it when your turn starts) for +1 Command.')),
     h('h3', {}, 'Your turn'),
     h('ul', {},
-      h('li', {}, 'You draw up to 5 cards and get Command to spend: 3 on your first turn, +1 each turn after, up to 7.'),
+      h('li', {}, `You draw up to 5 cards and get ${E.RULES.cmd} Command to spend, usually enough to play your whole hand.`),
       h('li', {}, 'Play cards in any order. New units wait a turn before acting.'),
       h('li', {}, 'Each unit can move, then attack, once a turn. Tap a unit to see where it can go (blue dots) and what it can hit (red).'),
       h('li', {}, 'Undo anything until you end your turn. Pin one card to keep it for next turn; the rest are discarded.'),
       h('li', {}, h('b', {}, 'Sentries'), ' (towers, archers, turrets) fire on their own at the end of the enemy turn. Red dashed lines show what they will hit if you end your turn now.'),
       h('li', {}, 'Your leader power charges one pip a turn and can be used at 3.'),
-      h('li', {}, `The second player gets +1 Command on their first two turns. From turn ${E.RULES.clock}, the siege drags on: Kings and Synapses crumble a little more each turn.`)),
+      h('li', {}, `Going second: you draw ${E.RULES.p2Draw} extra card and get +${E.RULES.p2Bonus} Command on your first ${E.RULES.p2Turns} turns.`)),
     h('h3', {}, 'Decks and cards'),
     h('ul', {},
       h('li', {}, 'Every match against the bot or a friend wins you cards: 3 for a win, 1 for a loss. Build your 20-card deck from them in Your decks.'),

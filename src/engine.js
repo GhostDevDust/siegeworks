@@ -6,12 +6,14 @@
 //   const events = apply(s, { t: 'play', i: 0, r: 4, c: 2 })     // mutates s, returns what happened (for animation)
 //
 // Win: kill the enemy King (Kyros, or the Colossus Core). Farsiders have no King: destroy every Synapse.
-// Actions: join {faction,name,deck} | play {i,r,c,r2,c2} | move {u,r,c} | attack {u,r,c} | dock {u} | leader {r,c} | end {keep}
-import { CARDS, DECKS, FACTIONS, COLOSSUS, STARTING_PIECES, DECK_SIZE, RARITY_MAX } from './cards.js';
+// A match lasts at most RULES.rounds rounds; then the side whose King (or Hivemind) has more of its health left wins.
+// Each side starts with the fortress it built (walls, towers, hidden traps, a moat) already standing.
+// Actions: join {faction,name,deck,fort} | play {i,r,c,r2,c2} | move {u,r,c} | attack {u,r,c} | dock {u} | leader {r,c} | end {keep}
+import { CARDS, DECKS, FACTIONS, COLOSSUS, DECK_SIZE, RARITY_MAX, FORT_BUDGET, DEFAULT_FORTS } from './cards.js';
 
-export const W = 5, H = 7, HAND = 5, MAX_CMD = 7, CHARGE = 3;
+export const W = 5, H = 7, HAND = 5, CHARGE = 3;
 // The numbers most worth tuning (the simulator changes these to compare variants)
-export const RULES = { clock: 10, p2Bonus: 1, p2Turns: 2, p1Start: 3, p2Life: 1, colossusAtk: 1, colossusHp: 2, beam: 4 };
+export const RULES = { cmd: 12, rounds: 10, p2Bonus: 2, p2Draw: 1, p2Turns: 4, p2Life: 1, colossusAtk: 1, colossusHp: 2, beam: 4 };
 export const RELICS = [[3, 1], [3, 3]];
 export const ROWS = [{ front: 4, wall: 5, keep: 6 }, { front: 2, wall: 1, keep: 0 }];
 export const fwd = (p) => (p === 0 ? -1 : 1);
@@ -58,34 +60,88 @@ export function deckProblem(faction, list) {
   return null;
 }
 
+// ---------- fortresses ----------
+// rel = rows counted from the owner's side: 0 Keep row, 1 Wall row, 2 Front row
+export const absRow = (p, rel) => (p === 0 ? H - 1 - rel : rel);
+export const fortCost = (fort) => (fort.pieces || []).reduce((n, [id]) => n + (CARDS[id] ? CARDS[id].fort || 0 : 0), 0);
+
+// What's wrong with a fortress layout, or null if it can be used
+export function fortProblem(faction, fort) {
+  if (!fort || !Array.isArray(fort.life) || !Array.isArray(fort.pieces)) return 'No fortress';
+  const lives = faction === 'fs' ? 3 : 1;
+  if (fort.life.length !== lives) return faction === 'fs' ? 'Place exactly three Synapses' : 'Place your King';
+  const taken = new Set();
+  const take = (rel, c, what) => {
+    if (!(rel >= 0 && rel <= 2 && c >= 0 && c < W)) return `${what} is off your side of the board`;
+    const k = rel * W + c;
+    if (taken.has(k)) return `Two things on the same tile`;
+    taken.add(k);
+    return null;
+  };
+  for (const [rel, c] of fort.life) {
+    if (faction === 'fs' ? rel > 1 : rel !== 0) return faction === 'fs' ? 'Synapses go in your Keep or Wall row' : 'Your King starts in your Keep row';
+    const bad = take(rel, c, 'Your King'); if (bad) return bad;
+  }
+  const solid = [0, 0, 0]; // tiles in each row that nothing can be played on
+  for (const l of fort.life) solid[l[0]]++;
+  for (const [id, rel, c] of fort.pieces) {
+    const d = CARDS[id];
+    if (!d || d.form !== 'fort') return `${id} isn't a fortress piece`;
+    if (d.trap || d.terrain) { if (rel < 1) return `${d.name} goes in your Wall or Front row`; }
+    else if (rel > 1) return `${d.name} goes in your Keep or Wall row`;
+    const bad = take(rel, c, d.name); if (bad) return bad;
+    if (!d.trap) solid[rel]++;
+  }
+  if (fortCost(fort) > FORT_BUDGET) return `Over budget: ${fortCost(fort)} of ${FORT_BUDGET} points`;
+  if (W - solid[0] < 1) return 'Leave at least 1 open tile in your Keep row';
+  if (W - solid[1] < 2) return 'Leave at least 2 open tiles in your Wall row';
+  if (W - solid[2] < 3) return 'Leave at least 3 open tiles in your Front row';
+  return null;
+}
+
+function build(s, p, faction, fort) {
+  const lifeId = faction === 'bb' ? 'bb_king' : faction === 'mc' ? 'mc_core' : 'fs_synapse';
+  for (const [rel, c] of fort.life) {
+    const u = spawn(s, p, lifeId, absRow(p, rel), c, { token: true, fresh: false });
+    if (p === 1 && RULES.p2Life) { u.hpBonus += RULES.p2Life; u.maxHp += RULES.p2Life; }
+  }
+  for (const [id, rel, c] of fort.pieces) {
+    const d = CARDS[id], r = absRow(p, rel);
+    if (d.trap) s.traps.push({ owner: p, id, r, c });
+    else if (d.terrain === 'moat') s.moat.push(r * W + c);
+    else spawn(s, p, id, r, c, { token: true, fresh: false });
+  }
+}
+
 // ---------- setup ----------
 function mkPlayer(p, seed, name) {
-  return { name: name || `Player ${p + 1}`, faction: null, joined: false, cmd: 0, deck: [], hand: [], discard: [],
+  return { name: name || `Player ${p + 1}`, faction: null, joined: false, cmd: 0, deck: [], hand: [], discard: [], lifeStart: 1,
     charge: 0, turns: 0, rng: mix(seed, p + 1), ares: 0, freeWorkshop: false };
 }
 
-function seat(s, p, faction, deck) {
+function seat(s, p, faction, deck, fort) {
   if (!FACTIONS[faction]) throw new Error('Unknown faction ' + faction);
   const list = deck || DECKS[faction];
   const bad = deckProblem(faction, list);
   if (bad) throw new Error(bad);
+  const layout = fort || DEFAULT_FORTS[faction];
+  const badFort = fortProblem(faction, layout);
+  if (badFort) throw new Error(badFort);
   const P = s.players[p];
   P.faction = faction; P.joined = true;
   P.deck = list.slice();
   shuffle(P, P.deck);
-  for (const [id, c] of STARTING_PIECES[faction]) {
-    const u = spawn(s, p, id, ROWS[p].keep, c, { token: true, fresh: false });
-    if (p === 1 && RULES.p2Life) { u.hpBonus += RULES.p2Life; u.maxHp += RULES.p2Life; }
-  }
+  build(s, p, faction, layout);
+  P.lifeStart = lifePieces(s, p).reduce((n, u) => n + u.maxHp, 0);
 }
 
-export function newGame({ seed, factions = ['bb', 'mc'], names = [], decks = [] } = {}) {
+export function newGame({ seed, factions = ['bb', 'mc'], names = [], decks = [], forts = [] } = {}) {
   if (seed == null) seed = (Math.random() * 2 ** 31) | 0;
   if (!factions[0]) throw new Error('The first player needs a faction');
-  const s = { v: 2, seed, turn: 0, active: 0, over: false, winner: null, awaitingJoin: false, nextUid: 1, units: [],
+  const s = { v: 3, seed, turn: 0, active: 0, over: false, winner: null, awaitingJoin: false, nextUid: 1, units: [], traps: [], moat: [],
     players: [mkPlayer(0, seed, names[0]), mkPlayer(1, seed, names[1])] };
-  seat(s, 0, factions[0], decks[0]);
-  if (factions[1]) seat(s, 1, factions[1], decks[1]);
+  seat(s, 0, factions[0], decks[0], forts[0]);
+  if (factions[1]) seat(s, 1, factions[1], decks[1], forts[1]);
   startTurn(s, 0);
   return s;
 }
@@ -94,6 +150,8 @@ export const clone = (s) => structuredClone(s);
 
 // ---------- looking things up ----------
 export const unitAt = (s, r, c) => s.units.find((u) => u.r === r && u.c === c) || null;
+export const isMoat = (s, r, c) => s.moat.includes(r * W + c);
+const free = (s, r, c) => onBoard(r, c) && !isMoat(s, r, c) && !unitAt(s, r, c); // somewhere a unit could stand
 export const unitById = (s, uid) => s.units.find((u) => u.uid === uid) || null;
 export const hpOf = (u) => u.maxHp - u.dmg;
 export const isDisabled = (s, u) => u.disabledUntil > s.turn;
@@ -253,6 +311,13 @@ function heal(s, u, n) {
 // Every tile the unit could move to from (r0, c0) by its pattern, ignoring whose turn it is
 export function reachFrom(s, u, r0 = u.r, c0 = u.c) {
   const m = moveOf(u), out = [], phase = !!u.kw.phase;
+  // what's on a tile, for moving: open, water, a unit in the way, or one of your own gates (walk through, can't stop)
+  const what = (r, c) => {
+    if (isMoat(s, r, c)) return 'moat';
+    const occ = unitAt(s, r, c);
+    if (!occ || occ === u) return null;
+    return occ.kw.gate && occ.owner === u.owner ? 'gate' : 'unit';
+  };
   if (m.k === 'step') { // king steps, breadth first
     const seen = new Set([r0 * W + c0]);
     let frontier = [[r0, c0]];
@@ -261,29 +326,44 @@ export function reachFrom(s, u, r0 = u.r, c0 = u.c) {
       for (const [r, c] of frontier) for (const [dr, dc] of DIR8) {
         const nr = r + dr, nc = c + dc, k = nr * W + nc;
         if (!onBoard(nr, nc) || seen.has(k)) continue;
-        const occ = unitAt(s, nr, nc);
-        if (occ && occ !== u && !phase) continue;
+        const w = what(nr, nc);
+        if (w === 'moat' || (w === 'unit' && !phase)) continue;
         seen.add(k); next.push([nr, nc]);
-        if (!occ) out.push([nr, nc]);
+        if (!w) out.push([nr, nc]);
       }
       frontier = next;
     }
   } else if (m.k === 'march' || m.k === 'fly') {
-    const over = m.k === 'fly' || phase;
-    for (const [dr, dc] of m.k === 'march' ? DIR4 : DIR8) for (let i = 1; i <= m.n; i++) {
+    const fly = m.k === 'fly';
+    for (const [dr, dc] of fly ? DIR8 : DIR4) for (let i = 1; i <= m.n; i++) {
       const nr = r0 + dr * i, nc = c0 + dc * i;
       if (!onBoard(nr, nc)) break;
-      const occ = unitAt(s, nr, nc);
-      if (occ && occ !== u) { if (over) continue; break; }
+      const w = what(nr, nc);
+      if (w) {
+        if (fly || w === 'gate' || (w === 'unit' && phase)) continue;
+        break;
+      }
       out.push([nr, nc]);
     }
   } else if (m.k === 'leap') {
     for (const [dr, dc] of KNIGHT) {
       const nr = r0 + dr, nc = c0 + dc;
-      if (onBoard(nr, nc) && !unitAt(s, nr, nc)) out.push([nr, nc]);
+      if (onBoard(nr, nc) && !what(nr, nc)) out.push([nr, nc]);
     }
   }
   return out;
+}
+
+// A unit that stops on an enemy trap sets it off (fliers pass over)
+function stepOn(s, u) {
+  if (!s.units.includes(u) || u.move.k === 'fly') return;
+  const i = s.traps.findIndex((t) => t.r === u.r && t.c === u.c && t.owner !== u.owner);
+  if (i < 0) return;
+  const t = s.traps[i], d = CARDS[t.id].trap;
+  s.traps.splice(i, 1);
+  emit({ e: 'trap', id: t.id, r: t.r, c: t.c, uid: u.uid, owner: t.owner });
+  hit(s, u, d.dmg, null, 'trap');
+  if (d.hold && s.units.includes(u)) u.disabledUntil = Math.max(u.disabledUntil, s.turn + 3);
 }
 
 export function moveTargets(s, u) {
@@ -379,9 +459,10 @@ function strike(s, u, t, how) {
     if (u.kw.poison && alive) { target.poison = 2; emit({ e: 'status', uid: target.uid, text: 'Poisoned' }); }
     if (u.kw.pull && alive && target.move.k !== 'none') {
       const nr = target.r + Math.sign(u.r - target.r), nc = target.c + Math.sign(u.c - target.c);
-      if (onBoard(nr, nc) && !unitAt(s, nr, nc)) {
+      if (free(s, nr, nc)) {
         emit({ e: 'move', uid: target.uid, from: [target.r, target.c], to: [nr, nc], how: 'pull' });
         target.r = nr; target.c = nc;
+        stepOn(s, target);
       }
     }
     if (u.kw.chain) {
@@ -420,7 +501,7 @@ function attachCore(s, core, id) {
 // ---------- cards ----------
 function emptiesInRow(s, row) {
   const out = [];
-  for (let c = 0; c < W; c++) if (!unitAt(s, row, c)) out.push([row, c]);
+  for (let c = 0; c < W; c++) if (free(s, row, c)) out.push([row, c]);
   return out;
 }
 
@@ -441,7 +522,7 @@ function tacticOk(s, p, effect, u) {
 
 function blinkTargets(s, u) {
   const out = [];
-  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (!unitAt(s, r, c) && cheb(u.r, u.c, r, c) <= 3) out.push([r, c]);
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (free(s, r, c) && cheb(u.r, u.c, r, c) <= 3) out.push([r, c]);
   return out;
 }
 
@@ -467,7 +548,7 @@ export function playTargets(s, i) {
       for (const t of emptiesInRow(s, row)) set.set(t[0] * W + t[1], t);
       for (const u of s.units) if (u.owner === p && u.kw.deployPoint) for (const [dr, dc] of DIR8) {
         const r = u.r + dr, c = u.c + dc;
-        if (onBoard(r, c) && !unitAt(s, r, c)) set.set(r * W + c, [r, c]);
+        if (free(s, r, c)) set.set(r * W + c, [r, c]);
       }
       return { mode: 'tile', tiles: [...set.values()] };
     }
@@ -504,7 +585,7 @@ export function canPlay(s, i) {
 function spawnRow(s, p, id, n, opts) { // up to n copies in the Front row, middle first
   const row = ROWS[p].front;
   let k = 0;
-  for (const c of CENTER_OUT) if (k < n && !unitAt(s, row, c)) { spawn(s, p, id, row, c, { token: true, ...opts }); k++; }
+  for (const c of CENTER_OUT) if (k < n && free(s, row, c)) { spawn(s, p, id, row, c, { token: true, ...opts }); k++; }
   return k;
 }
 
@@ -521,7 +602,7 @@ function tactic(s, p, effect, a) {
       emit({ e: 'status', p, text: `+${gain} Command` });
       break;
     }
-    case 'blink': emit({ e: 'move', uid: u.uid, from: [u.r, u.c], to: [a.r2, a.c2], how: 'blink' }); u.r = a.r2; u.c = a.c2; break;
+    case 'blink': emit({ e: 'move', uid: u.uid, from: [u.r, u.c], to: [a.r2, a.c2], how: 'blink' }); u.r = a.r2; u.c = a.c2; stepOn(s, u); break;
     case 'mutagen': u.atkBonus += 1; u.hpBonus += 2; u.maxHp += 2; emit({ e: 'buff', uid: u.uid, text: '+1 ATK +2 HP' }); break;
     case 'overclock': u.fresh = false; u.moved = false; u.attacked = false; emit({ e: 'status', uid: u.uid, text: 'Overclocked' }); hurt(s, u, 1, null, 'overclock'); break;
     case 'sandals': u.fresh = false; u.moved = false; u.attacked = false; emit({ e: 'status', uid: u.uid, text: 'Winged!' }); break;
@@ -586,18 +667,13 @@ function draw(s, p, n) {
   }
 }
 
-export const commandFor = (P, p) => Math.min(RULES.p1Start - 1 + P.turns, MAX_CMD) + (p === 1 && P.turns <= RULES.p2Turns ? RULES.p2Bonus : 0);
+export const commandFor = (P, p) => RULES.cmd + (p === 1 && P.turns <= RULES.p2Turns ? RULES.p2Bonus : 0);
 
 function startTurn(s, p) {
   s.turn += 1; s.active = p;
   const P = s.players[p];
   P.turns += 1; P.ares = 0; P.freeWorkshop = false;
   emit({ e: 'turn', p, n: P.turns });
-  // a siege can't last forever: from the clock turn, your King (or your weakest Synapse) starts to crumble
-  if (P.turns >= RULES.clock) {
-    for (const u of lifePieces(s, p)) { emit({ e: 'clock', p, uid: u.uid }); hurt(s, u, P.turns - RULES.clock + 1, null, 'clock'); }
-    if (s.over) return;
-  }
   const mine = s.units.filter((u) => u.owner === p);
   for (const u of mine) { u.fresh = false; u.moved = false; u.attacked = false; }
   for (const u of mine) if (u.poison > 0 && s.units.includes(u)) { u.poison -= 1; hurt(s, u, 1, null, 'poison'); if (s.over) return; }
@@ -613,7 +689,7 @@ function startTurn(s, p) {
       const f = fwd(p);
       for (const [dr, dc] of [[f, 0], [f, -1], [f, 1], [0, -1], [0, 1], [-f, -1], [-f, 0], [-f, 1]]) {
         const r = u.r + dr, c = u.c + dc;
-        if (onBoard(r, c) && !unitAt(s, r, c)) { spawn(s, p, 'fs_skitter', r, c, { token: true }); break; }
+        if (free(s, r, c)) { spawn(s, p, 'fs_skitter', r, c, { token: true }); break; }
       }
     }
     if (u.kw.mothership) spawnRow(s, p, 'fs_ripper', 1);
@@ -624,7 +700,7 @@ function startTurn(s, p) {
   P.cmd = commandFor(P, p) + relics + income;
   emit({ e: 'command', p, n: P.cmd, relics, income });
   P.charge = Math.min(CHARGE, P.charge + 1);
-  draw(s, p, HAND + extraDraw - P.hand.length);
+  draw(s, p, HAND + extraDraw + (p === 1 && P.turns <= RULES.p2Turns ? RULES.p2Draw : 0) - P.hand.length);
 }
 
 // What happens when the active player ends their turn: stolen units go home, Zeus and Medusa strike, then the
@@ -657,7 +733,24 @@ export function endEffects(s) {
     const pick = sentryTarget(s, t);
     if (pick) strike(s, t, pick, 'sentry');
   }
+  for (const o of s.units.filter((u) => u.owner === q && u.kw.oil)) {
+    if (s.over || !s.units.includes(o) || isDisabled(s, o)) continue;
+    const foes = DIR8.map(([dr, dc]) => unitAt(s, o.r + dr, o.c + dc)).filter((v) => v && v.owner === p);
+    if (!foes.length) continue;
+    emit({ e: 'oil', uid: o.uid, r: o.r, c: o.c });
+    for (const v of foes) hit(s, v, o.kw.oil, null, 'oil');
+  }
   P.ares = 0; P.freeWorkshop = false;
+}
+
+// How much of a side's King (or Hivemind) health is left, against what it started with (parts and new Synapses can
+// take it over 100%). When the last round ends with both Kings standing, the higher share wins; even, the second player.
+export const lifeShare = (s, p) => lifePieces(s, p).reduce((n, u) => n + hpOf(u), 0) / s.players[p].lifeStart;
+function timeUp(s) {
+  const a = lifeShare(s, 0), b = lifeShare(s, 1);
+  const w = a > b ? 0 : 1;
+  s.over = true; s.winner = w;
+  emit({ e: 'win', p: w, how: 'time', share: [a, b] });
 }
 
 function endTurn(s, keep) {
@@ -669,6 +762,7 @@ function endTurn(s, keep) {
   emit({ e: 'end', p, kept: !!kept });
   endEffects(s);
   if (s.over) return;
+  if (p === 1 && P.turns >= RULES.rounds) return timeUp(s);
   if (!s.players[q].joined) { s.awaitingJoin = true; s.active = q; return; }
   startTurn(s, q);
 }
@@ -678,7 +772,7 @@ function doJoin(s, a) {
   const P = s.players[1];
   if (P.joined) throw new Error('That seat is taken');
   P.name = (a.name || '').slice(0, 24) || P.name;
-  seat(s, 1, a.faction, a.deck);
+  seat(s, 1, a.faction, a.deck, a.fort);
   emit({ e: 'join', p: 1, faction: a.faction });
   if (s.awaitingJoin) { s.awaitingJoin = false; startTurn(s, 1); }
 }
@@ -698,10 +792,10 @@ function doPlay(s, a) {
   if (d.form === 'corepart') {
     attachCore(s, there, id);
   } else if (d.form === 'unit' || d.form === 'structure' || d.form === 'frame' || d.form === 'component') {
-    spawn(s, p, id, a.r, a.c);
+    stepOn(s, spawn(s, p, id, a.r, a.c));
     if (d.kw && d.kw.swarm) for (const dc of [-1, 1]) {
       const c = a.c + dc;
-      if (onBoard(a.r, c) && !unitAt(s, a.r, c)) { spawn(s, p, id, a.r, c, { token: true }); break; }
+      if (free(s, a.r, c)) { stepOn(s, spawn(s, p, id, a.r, c, { token: true })); break; }
     }
   } else if (d.form === 'part') {
     const u = there;
@@ -735,6 +829,7 @@ export function apply(s, a) {
         if (!moveTargets(s, u).some(([r, c]) => r === a.r && c === a.c)) throw new Error("Can't move there");
         emit({ e: 'move', uid: u.uid, from: [u.r, u.c], to: [a.r, a.c] });
         u.r = a.r; u.c = a.c; u.moved = true;
+        stepOn(s, u);
         break;
       }
       case 'attack': {
@@ -760,6 +855,13 @@ export function apply(s, a) {
   } finally {
     EV = outer;
   }
+}
+
+// The board as player p sees it: the other side's traps are hidden
+export function fogFor(s, p) {
+  const c = clone(s);
+  c.traps = c.traps.filter((t) => t.owner === p);
+  return c;
 }
 
 // What the enemy's defenses will do if you end your turn now (nothing is changed)

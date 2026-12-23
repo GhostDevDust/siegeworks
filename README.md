@@ -13,6 +13,7 @@ Double-click `Play.cmd` (or run `node tools/serve.mjs`) and open http://localhos
   send a link back. The whole match is in the link (the part after `#`), so there's no server. Friends can only open it
   once the game is hosted somewhere public (for example ghostdevdust.com).
 - **Play the bot:** Easy, Medium (default) or Hard.
+- **Your fortress:** build the walls, towers, traps and moat you start every match with (10 points).
 - **Your decks:** build 20-card decks from the cards you've won (3 per win, 1 per loss). Saved in this browser.
 - **Pass and play:** two people on one screen.
 
@@ -27,11 +28,12 @@ src/engine.js    the rules: pure and deterministic (seed + actions = the same ga
 src/bot.js       the computer player at three levels (tries every move, scores the board after the enemy's Sentries
                  fire, guards its King); also the Hard bot's decks
 src/link.js      packs a match (with both decks) into a link and back; matches saved in this browser
-src/profile.js   your collection, decks and card rewards (localStorage)
+src/profile.js   your collection, decks, fortresses and card rewards (localStorage)
 src/main.js      the screens, the board, input, animations, the three modes
 src/ui.js        card faces and unit descriptions
 src/sfx.js       synthesized sounds
 art/cards/       card art (local Stable Diffusion, DreamShaper 8); art/raw/ has the full-size renders
+art/board/       the painted ground for each faction's half and the field
 ```
 
 ## Tools
@@ -46,7 +48,8 @@ node tools/shots.mjs out      screenshots on desktop and phone (needs the server
                               set PUPPETEER_DIR to a folder that has it, e.g. the cutout project's node_modules)
 node tools/soak.mjs           plays through the real UI: a whole bot game, then a friend match by link between two browsers
 python tools/sd_cards.py      card art from ComfyUI (only cards without art; or name cards, --seed N, --sheet)
+python tools/sd_board.py      the board's painted ground and the fortress pieces
 ```
 
-The rules numbers worth tuning are in `RULES` at the top of `src/engine.js` (the siege clock, the second player's
-head start, the finished Colossus). `tools/sim.mjs` takes overrides like `R_clock=12`.
+The rules numbers worth tuning are in `RULES` at the top of `src/engine.js` (Command per turn, rounds per match, the
+second player's head start, the finished Colossus). `tools/sim.mjs` takes overrides like `R_cmd=10`.

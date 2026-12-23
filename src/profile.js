@@ -1,7 +1,7 @@
 // Your collection and decks, saved in this browser. You start with the three starter decks; every match you finish
 // against the bot or a friend wins you cards (3 for a win, 1 for a loss) from the faction you played.
-import { CARDS, DECKS, FACTIONS, RARITY_MAX, DECK_SIZE } from './cards.js';
-import { deckProblem } from './engine.js';
+import { CARDS, DECKS, FACTIONS, RARITY_MAX, DECK_SIZE, DEFAULT_FORTS } from './cards.js';
+import { deckProblem, fortProblem } from './engine.js';
 
 const KEY = 'siegeworks:profile';
 export const REWARDS = { win: 3, loss: 1 };
@@ -19,11 +19,13 @@ function starterOwned() {
 export function loadProfile() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(KEY)); } catch { p = null; }
-  if (!p || p.v !== 1) p = { v: 1, owned: {}, decks: {}, wins: 0, losses: 0, rewarded: [] };
+  if (!p || p.v !== 1) p = { v: 1, owned: {}, decks: {}, forts: {}, wins: 0, losses: 0, rewarded: [] };
+  if (!p.forts) p.forts = {};
   // starter cards are always yours (also when a new version changes the starter decks)
   for (const [id, n] of Object.entries(starterOwned())) p.owned[id] = Math.max(p.owned[id] || 0, n);
   for (const id of Object.keys(p.owned)) if (!CARDS[id] || !CARDS[id].collectible) delete p.owned[id];
   for (const f of Object.keys(DECKS)) if (!p.decks[f] || problemFor(p, f, p.decks[f])) p.decks[f] = DECKS[f].slice();
+  for (const f of Object.keys(DECKS)) if (!p.forts[f] || fortProblem(f, p.forts[f])) p.forts[f] = structuredClone(DEFAULT_FORTS[f]);
   return p;
 }
 export function saveProfile(p) { localStorage.setItem(KEY, JSON.stringify(p)); }
@@ -41,6 +43,7 @@ export function problemFor(p, faction, list) {
 }
 
 export const deckFor = (p, faction) => p.decks[faction].slice();
+export const fortFor = (p, faction) => structuredClone(p.forts[faction]);
 
 // Every card a faction's deck could use, in a sensible order: type, then cost, then name
 const TYPE_ORDER = { attack: 0, defense: 1, special: 2, workshop: 3 };

@@ -8,12 +8,12 @@
 import { CARDS, DECKS } from './cards.js';
 import {
   apply, clone, endEffects, legalActions, targetsFrom, moveTargets, canAct, canDock, costOf, reachFrom,
-  hpOf, atkOf, armorOf, unitAt, RELICS, moveOf, cheb, isLife, lifePieces,
+  hpOf, atkOf, armorOf, unitAt, RELICS, moveOf, cheb, isLife, lifePieces, fogFor,
 } from './engine.js';
 
 const WIN = 1e6;
 // How much each level cares about danger to its own King and threats to yours (the simulator tunes these)
-export const WEIGHTS = { hardThreat: 1.5, hardDanger: 0.8, hardPush: 0, mediumDanger: 0.9 };
+export const WEIGHTS = { hardThreat: 1.5, hardDanger: 0.8, hardPush: 0, mediumDanger: 0.9, push: 0.6, kingHp: 4 };
 
 // The Hard bot plays like a veteran: its decks have cards you have to win first
 const deck = (spec) => Object.entries(spec).flatMap(([id, n]) => Array(n).fill(id));
@@ -42,6 +42,8 @@ function unitValue(s, u) {
   if (u.kw.brood || u.kw.mothership) v += 3;
   if (u.kw.repair || u.kw.shieldgen || u.kw.oracle) v += 2;
   if (u.kw.petrify) v += 3;
+  if (u.kw.oil) v += 2.5;
+  if (u.kw.gate) v += 1;
   if (u.shield) v += 1.2;
   if (u.poison) v -= u.poison * 0.8;
   return v;
@@ -51,8 +53,8 @@ function unitValue(s, u) {
 function lifeValue(s, p) {
   let v = 0;
   for (const u of lifePieces(s, p)) {
-    if (u.kw.king) v += 40 + hpOf(u) * 4 + atkOf(s, u) * 1.5 + (u.docked ? COLOSSUS_VALUE[Math.min(4, u.docked.length)] + (u.kw.colossus ? 25 : 0) : 0);
-    else v += 22 + hpOf(u) * 3;
+    if (u.kw.king) v += 40 + hpOf(u) * WEIGHTS.kingHp + atkOf(s, u) * 1.5 + (u.docked ? COLOSSUS_VALUE[Math.min(4, u.docked.length)] + (u.kw.colossus ? 25 : 0) : 0);
+    else v += 22 + hpOf(u) * WEIGHTS.kingHp * 0.75;
   }
   return v;
 }
@@ -71,7 +73,7 @@ function pressure(s, p) {
     const a = atkOf(s, u);
     if (a <= 0 || u.move.k === 'none') continue;
     const d = Math.min(...targets.map((t) => cheb(u.r, u.c, t.r, t.c)));
-    v += Math.max(0, 6 - d) * 0.3 * Math.min(a, 5);
+    v += Math.max(0, 6 - d) * WEIGHTS.push * Math.min(a, 5);
   }
   return v;
 }
@@ -156,12 +158,14 @@ export function seededRandom(seed) {
 }
 const gauss = (rng) => { const u = 1 - rng(), v = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 
-export function botTurn(s, { level = 'medium', rng = Math.random, onEvents } = {}) {
-  const p = s.active, done = [];
+export function botTurn(real, { level = 'medium', rng = Math.random, onEvents } = {}) {
+  const p = real.active, done = [];
   const noise = level === 'easy' ? 3 : level === 'medium' ? 0.3 : 0;
-  const run = (acts) => { for (const a of acts) { const ev = apply(s, a); done.push(a); if (onEvents) onEvents(ev, a); } };
-  for (let step = 0; step < 60 && !s.over && s.active === p; step++) {
-    if (level === 'easy' && step > 1 && rng() < 0.18) break; // loses focus and ends the turn
+  const run = (acts) => { for (const a of acts) { const ev = apply(real, a); done.push(a); if (onEvents) onEvents(ev, a); } };
+  for (let step = 0; step < 80 && !real.over && real.active === p; step++) {
+    if (level === 'easy' && step > 1 && rng() < 0.12) break; // loses focus and ends the turn
+    // plan on what this player can see (the other side's traps are hidden), then play it on the real board
+    const s = fogFor(real, p);
     const base = scoreOf(s, [], p, level);
     const P = s.players[p];
     const cands = [];
@@ -209,10 +213,10 @@ export function botTurn(s, { level = 'medium', rng = Math.random, onEvents } = {
       if (v > pickV) { pickV = v; pick = c; }
     }
     if (!pick) break;
-    run(pick.acts);
+    try { run(pick.acts); } catch { break; } // a hidden trap changed things; the plan for that unit is off
   }
-  if (!s.over && s.active === p) {
-    const hand = s.players[p].hand;
+  if (!real.over && real.active === p) {
+    const hand = real.players[p].hand;
     let keep = -1;
     hand.forEach((id, j) => { if (keep < 0 || CARDS[id].cost > CARDS[hand[keep]].cost) keep = j; });
     run([{ t: 'end', keep }]);

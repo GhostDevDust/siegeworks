@@ -87,8 +87,8 @@ add('w_trebuchet', { name: 'Trebuchet', faction: 'w', type: 'workshop', form: 'p
   text: 'Weapon: ATK 4, Lob 4.' });
 
 // ---------- Bloodbath ----------
-add('bb_king', { name: 'Kyros the Red', faction: 'bb', type: 'special', form: 'king', art: 'leader_bb', cost: 0, atk: 2, hp: 12, move: { k: 'step', n: 1 }, attack: { k: 'melee' }, kw: { king: 1, rally: 1, bloodlust: 1 },
-  text: 'Your King. Rally: your units next to him get +1 ATK. Bloodlust. If he falls, you lose.' });
+add('bb_king', { name: 'Kyros the Red', faction: 'bb', type: 'special', form: 'king', art: 'leader_bb', cost: 0, atk: 2, hp: 10, move: { k: 'step', n: 1 }, attack: { k: 'melee' }, kw: { king: 1, rally: 1, bloodlust: 1, armor: 1 },
+  text: 'Your King. Armor 1. Rally: your units next to him get +1 ATK. Bloodlust. If he falls, you lose.' });
 add('bb_raider', { name: 'Spartan Raider', faction: 'bb', type: 'attack', form: 'unit', cost: 2, atk: 2, hp: 3, move: { k: 'march', n: 2 }, attack: { k: 'melee' }, kw: { bloodlust: 1 },
   text: 'Bloodlust: +1 ATK each time it destroys an enemy.' });
 add('bb_harpy', { name: 'Harpy', faction: 'bb', type: 'attack', form: 'unit', cost: 2, atk: 2, hp: 2, move: { k: 'fly', n: 2 }, attack: { k: 'melee' },
@@ -133,8 +133,8 @@ add('bb_oracle', { name: 'Oracle of Delphi', faction: 'bb', type: 'special', for
   text: 'Foresight: you draw 1 more card each turn.' });
 
 // ---------- Farsiders ----------
-add('fs_synapse', { name: 'Synapse', faction: 'fs', type: 'defense', form: 'structure', row: 'keep', cost: 3, rarity: 'rare', atk: 0, hp: 10, move: { k: 'none' }, attack: { k: 'none' }, kw: { synapse: 1, regen: 1 },
-  text: 'Grow another node of the Hivemind in your Keep row. Regen 1. Lose every Synapse and you lose.' });
+add('fs_synapse', { name: 'Synapse', faction: 'fs', type: 'defense', form: 'structure', row: 'keep', cost: 3, rarity: 'rare', atk: 0, hp: 8, move: { k: 'none' }, attack: { k: 'none' }, kw: { synapse: 1 },
+  text: 'Grow another node of the Hivemind in your Keep row. Lose every Synapse and you lose.' });
 add('fs_skitter', { name: 'Skitterling', faction: 'fs', type: 'attack', form: 'unit', cost: 1, atk: 1, hp: 1, move: { k: 'march', n: 3 }, attack: { k: 'melee' }, kw: { swarm: 1 },
   text: 'Swarm: a second Skitterling comes with it.' });
 add('fs_stalker', { name: 'Void Stalker', faction: 'fs', type: 'attack', form: 'unit', cost: 3, atk: 3, hp: 3, move: { k: 'march', n: 2 }, attack: { k: 'melee' }, kw: { phase: 1 },
@@ -182,7 +182,7 @@ add('fs_tyrant', { name: 'Hive Tyrant', faction: 'fs', type: 'attack', form: 'un
   text: 'Sweep. Synapse-bound: +1 ATK for each of your Synapses.' });
 
 // ---------- Mech ----------
-add('mc_core', { name: 'Colossus Core', faction: 'mc', type: 'special', form: 'king', art: 'leader_mc', cost: 0, atk: 1, hp: 10, move: { k: 'step', n: 1 }, attack: { k: 'melee' }, kw: { king: 1, core: 1 },
+add('mc_core', { name: 'Colossus Core', faction: 'mc', type: 'special', form: 'king', art: 'leader_mc', cost: 0, atk: 1, hp: 8, move: { k: 'step', n: 1 }, attack: { k: 'melee' }, kw: { king: 1, core: 1 },
   text: 'Your King: the cockpit of the Colossus. Deploy the Legs, Hull, Drill Arm and Cannon Arm in your Wall row, then dock them onto the Core. If it falls, you lose.' });
 // the four Colossus parts: play one straight onto the Core, or as a vehicle in your Wall row that docks later
 add('mc_legs', { name: 'Strider Legs', faction: 'mc', type: 'workshop', form: 'component', cost: 3, rarity: 'legendary', atk: 2, hp: 5, move: { k: 'march', n: 1 }, attack: { k: 'melee' },
@@ -243,13 +243,45 @@ add('mc_battledrone', { name: 'Battle Drone', faction: 'mc', type: 'attack', for
 add('mc_siegewalker', { name: 'Siege Walker', faction: 'mc', type: 'attack', form: 'unit', cost: 4, rarity: 'rare', atk: 3, hp: 6, move: { k: 'march', n: 1 }, attack: { k: 'lob', n: 3 },
   text: 'Walking artillery: Lob 3.' });
 
+// ---------- Fortress pieces: built in the fortress editor, already standing when a match starts ----------
+// fort = what it costs from the fortress budget. Traps are hidden from the enemy until something steps on them.
+add('f_palisade', { name: 'Palisade', faction: 'f', type: 'defense', form: 'fort', fort: 1, cost: 0, atk: 0, hp: 5, move: { k: 'none' }, attack: { k: 'none' },
+  text: 'A wall of sharpened logs.' });
+add('f_wall', { name: 'Stone Wall', faction: 'f', type: 'defense', form: 'fort', fort: 2, cost: 0, atk: 0, hp: 8, move: { k: 'none' }, attack: { k: 'none' }, kw: { armor: 1 },
+  text: 'A thick stone wall. Armor 1.' });
+add('f_tower', { name: 'Watchtower', faction: 'f', type: 'defense', form: 'fort', fort: 3, cost: 0, atk: 2, hp: 5, move: { k: 'none' }, attack: { k: 'shoot', n: 3 }, kw: { sentry: 1 },
+  text: 'Sentry: shoots the closest enemy in a straight line within 3, at the end of each enemy turn.' });
+add('f_gate', { name: 'Gatehouse', faction: 'f', type: 'defense', form: 'fort', fort: 3, cost: 0, atk: 0, hp: 10, move: { k: 'none' }, attack: { k: 'none' }, kw: { armor: 1, gate: 1 },
+  text: 'A strong wall with a gate. Your own units walk straight through it; enemies have to break it.' });
+add('f_oil', { name: 'Boiling Oil', faction: 'f', type: 'defense', form: 'fort', fort: 2, cost: 0, atk: 0, hp: 4, move: { k: 'none' }, attack: { k: 'none' }, kw: { oil: 2 },
+  text: 'At the end of each enemy turn, pours 2 damage on every enemy next to it.' });
+add('f_banner', { name: 'War Banner', faction: 'f', type: 'defense', form: 'fort', fort: 3, cost: 0, atk: 0, hp: 3, move: { k: 'none' }, attack: { k: 'none' }, kw: { income: 1 },
+  text: '+1 Command at the start of your turn while it stands.' });
+add('f_nest', { name: 'Catapult Nest', faction: 'f', type: 'defense', form: 'fort', art: 'w_catapult', fort: 4, cost: 0, atk: 2, hp: 4, move: { k: 'none' }, attack: { k: 'lob', n: 3 }, kw: { sentry: 1 },
+  text: 'Sentry: lobs at the closest enemy 2 to 3 tiles away, over walls.' });
+add('f_spikes', { name: 'Spike Trap', faction: 'f', type: 'defense', form: 'fort', fort: 1, cost: 0, trap: { dmg: 3 },
+  text: 'Hidden. The first enemy to stop here takes 3 damage. Fliers pass over.' });
+add('f_snare', { name: 'Snare', faction: 'f', type: 'defense', form: 'fort', fort: 2, cost: 0, trap: { dmg: 1, hold: 1 },
+  text: 'Hidden. The first enemy to stop here takes 1 and is stuck for its next turn. Fliers pass over.' });
+add('f_moat', { name: 'Moat', faction: 'f', type: 'defense', form: 'fort', fort: 2, cost: 0, terrain: 'moat', art: 'moat',
+  text: 'Water. Nothing can walk through or stand in it. Fliers cross over; leapers jump it.' });
+
 export const CARDS = C;
-// Kings start on the board; the rest can be collected and put in decks
-for (const d of Object.values(C)) d.collectible = d.form !== 'king';
+// Kings and fortress pieces aren't deck cards; everything else can be collected and put in decks
+for (const d of Object.values(C)) d.collectible = d.form !== 'king' && d.form !== 'fort';
+
+// The fortress you build before matches: your King (or Synapses) and pieces on your three rows.
+// Rows count from your side: 0 = Keep row, 1 = Wall row, 2 = Front row. Budget in fortress points.
+export const FORT_BUDGET = 10;
+export const FORT_PIECES = ['f_palisade', 'f_wall', 'f_tower', 'f_gate', 'f_oil', 'f_banner', 'f_nest', 'f_spikes', 'f_snare', 'f_moat'];
+export const DEFAULT_FORTS = {
+  bb: { life: [[0, 2]], pieces: [['f_wall', 1, 1], ['f_tower', 1, 2], ['f_wall', 1, 3], ['f_spikes', 2, 0], ['f_spikes', 2, 4], ['f_palisade', 0, 0]] },
+  fs: { life: [[0, 0], [0, 2], [0, 4]], pieces: [['f_tower', 1, 2], ['f_snare', 2, 1], ['f_snare', 2, 3], ['f_spikes', 1, 0], ['f_spikes', 1, 4]] },
+  mc: { life: [[0, 2]], pieces: [['f_wall', 1, 0], ['f_wall', 1, 4], ['f_nest', 0, 0], ['f_spikes', 2, 1], ['f_spikes', 2, 3]] },
+};
 
 // The Colossus is complete when all four of these are bolted onto the Core
 export const COLOSSUS = ['mc_legs', 'mc_hull', 'mc_drill', 'mc_cannon'];
-export const STARTING_PIECES = { bb: [['bb_king', 2]], mc: [['mc_core', 2]], fs: [['fs_synapse', 0], ['fs_synapse', 2], ['fs_synapse', 4]] };
 
 // Starter decks (20 cards). These cards are owned from the start; everything else is won after matches.
 const deck = (spec) => Object.entries(spec).flatMap(([id, n]) => Array(n).fill(id));
