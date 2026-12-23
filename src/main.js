@@ -150,7 +150,7 @@ function showJoin(rec) {
         const name = st.name.trim() || 'Player 2';
         localStorage.setItem(NAME_KEY, name);
         startLink(rec, 1, { join: { t: 'join', faction: st.f, name } });
-      } }, 'Join and take my turn'))));
+      } }, st.f ? 'Join and take my turn' : 'Pick a faction'))));
   draw();
 }
 
@@ -293,7 +293,7 @@ function render() {
   // the Keeps
   const keepBar = (bar, p) => {
     const K = s.players[p], low = K.keep <= 6;
-    bar.replaceChildren(h('span.lbl', {}, p === me ? 'Your Keep' : `${K.joined ? K.name : 'Their'}'s Keep`), h('span.hp' + (low ? '.low' : ''), {}, `${K.keep} HP`));
+    bar.replaceChildren(h('span.lbl', {}, p === me ? 'Your Keep' : K.joined ? `${K.name}'s Keep` : 'Their Keep'), h('span.hp' + (low ? '.low' : ''), {}, `${K.keep} HP`));
   };
   keepBar(G.el.enemyKeep, foe); keepBar(G.el.myKeep, me);
   G.el.enemyKeep.classList.remove('target');
