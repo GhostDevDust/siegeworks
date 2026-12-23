@@ -1,0 +1,11 @@
+{
+  "name": "siegeworks",
+  "private": true,
+  "type": "module",
+  "description": "Siegeworks: a turn-by-turn siege card battler for playing friends (chess x Gwent x Besiege x tower defense)",
+  "scripts": {
+    "test": "node --test test/",
+    "sim": "node tools/sim.mjs",
+    "serve": "node tools/serve.mjs"
+  }
+}

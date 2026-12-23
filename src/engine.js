@@ -1,0 +1,685 @@
+// Siegeworks rules engine. Pure and deterministic: the same seed and the same list of actions always give the same
+// game, which is how a match travels in a link (and how a server would check it later). No DOM in here; it runs in
+// Node for the tests, the bot and the simulator.
+//
+//   const s = newGame({ seed, factions: ['bb', 'mc'], names: ['Dustin', 'Jeff'] })
+//   const events = apply(s, { t: 'play', i: 0, r: 4, c: 2 })     // mutates s, returns what happened (for animation)
+//
+// Actions: join {faction,name} | play {i,r,c,r2,c2} | move {u,r,c} | attack {u,r,c} or {u,keep:1} | breach {u}
+//          leader {r,c} | end {keep}
+import { CARDS, DECKS, FACTIONS } from './cards.js';
+
+export const W = 5, H = 7, HAND = 5, MAX_CMD = 7, CHARGE = 3;
+// The numbers most worth tuning (the simulator changes these to compare variants)
+export const RULES = { keepHp: 15, breachBonus: 0, breachMult: 2, clock: 10, breachStays: false, p2Bonus: 1, p2Turns: 2, p2Keep: 2, p1Start: 3 };
+export const RELICS = [[3, 1], [3, 3]];
+export const ROWS = [{ front: 4, wall: 5, keep: 6 }, { front: 2, wall: 1, keep: 0 }];
+export const fwd = (p) => (p === 0 ? -1 : 1);
+export const enemyKeepRow = (p) => ROWS[1 - p].keep;
+export const keepDist = (p, r) => (p === 0 ? r + 1 : H - r); // rows from r to the edge past the enemy Keep row
+export const onBoard = (r, c) => r >= 0 && r < H && c >= 0 && c < W;
+export const cheb = (r1, c1, r2, c2) => Math.max(Math.abs(r1 - r2), Math.abs(c1 - c2));
+const DIR4 = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+const DIR8 = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]];
+const KNIGHT = [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2]];
+
+let EV = null;
+const emit = (e) => { if (EV) EV.push(e); };
+
+// ---------- randomness: only shuffles. Each player has their own stream so a replay draws the same cards ----------
+function rand(P) {
+  let t = (P.rng = (P.rng + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function shuffle(P, a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand(P) * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+}
+function mix(seed, p) {
+  let h = (seed ^ Math.imul(p, 0x9e3779b9)) | 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return (h ^ (h >>> 16)) | 0;
+}
+
+// ---------- setup ----------
+function mkPlayer(p, seed, name, faction) {
+  const P = { name: name || `Player ${p + 1}`, faction: faction || null, joined: !!faction, keep: RULES.keepHp + (p === 1 ? RULES.p2Keep : 0), cmd: 0,
+    deck: [], hand: [], discard: [], charge: 0, turns: 0, rng: mix(seed, p + 1), ares: 0, freeWorkshop: false };
+  if (faction) { P.deck = DECKS[faction].slice(); shuffle(P, P.deck); }
+  return P;
+}
+
+export function newGame({ seed, factions = ['bb', 'mc'], names = [] } = {}) {
+  if (seed == null) seed = (Math.random() * 2 ** 31) | 0;
+  for (const f of factions) if (f && !FACTIONS[f]) throw new Error('Unknown faction ' + f);
+  if (!factions[0]) throw new Error('The first player needs a faction');
+  const s = { v: 1, seed, turn: 0, active: 0, over: false, winner: null, awaitingJoin: false, nextUid: 1, units: [],
+    players: [mkPlayer(0, seed, names[0], factions[0]), mkPlayer(1, seed, names[1], factions[1])] };
+  startTurn(s, 0);
+  return s;
+}
+
+export const clone = (s) => structuredClone(s);
+
+// ---------- looking things up ----------
+export const unitAt = (s, r, c) => s.units.find((u) => u.r === r && u.c === c) || null;
+export const unitById = (s, uid) => s.units.find((u) => u.uid === uid) || null;
+export const hpOf = (u) => u.maxHp - u.dmg;
+export const isDisabled = (s, u) => u.disabledUntil > s.turn;
+export const canAct = (s, u) => !!u && u.owner === s.active && !u.fresh && !isDisabled(s, u) && !s.over;
+export function atkOf(s, u) {
+  if (u.attack.k === 'none') return 0;
+  let a = u.baseAtk + u.partAtk + u.atkBonus;
+  if (u.type === 'attack') a += s.players[u.owner].ares;
+  return Math.max(0, a);
+}
+export function armorOf(s, u) {
+  let a = u.armor;
+  if (u.kw.phalanx) for (const [dr, dc] of DIR4) {
+    const v = unitAt(s, u.r + dr, u.c + dc);
+    if (v && v.owner === u.owner && v.type === 'defense') { a += 1; break; }
+  }
+  return a;
+}
+export function moveOf(u) {
+  const m = u.move;
+  if (m.k === 'none' || m.k === 'leap') return m;
+  return { ...m, n: (m.n || 1) + (u.moveBonus || 0) };
+}
+export function costOf(s, p, id) {
+  const d = CARDS[id];
+  let c = d.cost;
+  if (d.type === 'workshop') {
+    if (s.players[p].freeWorkshop) return 0;
+    if (s.units.some((u) => u.owner === p && u.kw.foreman)) c = Math.max(0, c - 1);
+  }
+  return c;
+}
+
+// ---------- units ----------
+function rebuild(u) { // a contraption's stats come from its frame plus every part bolted on
+  const f = CARDS[u.card];
+  let atk = 0, hp = f.hp, move = { k: 'none' }, attack = { k: 'none' }, armor = 0, partAtk = 0, moveBonus = 0;
+  const kw = {};
+  if (f.builtin) { if (f.builtin.move) move = { ...f.builtin.move }; Object.assign(kw, f.builtin.kw || {}); }
+  u.parts.forEach((pid) => {
+    if (!pid) return;
+    const g = CARDS[pid].give;
+    if (g.attack) { atk = g.atk; attack = { ...g.attack }; }
+    if (g.move) move = { ...g.move };
+    if (g.hp) hp += g.hp;
+    if (g.armor) armor += g.armor;
+    if (g.atkBonus) partAtk += g.atkBonus;
+    if (g.moveBonus) moveBonus += g.moveBonus;
+    if (g.kw) Object.assign(kw, g.kw);
+  });
+  if (attack.k !== 'none' && move.k === 'none') kw.sentry = 1; // a weapon with no wheels is a tower
+  Object.assign(u, { baseAtk: atk, maxHp: hp + u.hpBonus, move, attack, kw, armor, partAtk, moveBonus });
+}
+
+function spawn(s, p, id, r, c, { token = false, fresh = true } = {}) {
+  const d = CARDS[id];
+  const u = {
+    uid: s.nextUid++, owner: p, home: p, card: id, token, r, c, type: d.type,
+    kind: d.form === 'frame' ? 'contraption' : d.form, // unit | structure | contraption
+    baseAtk: d.atk || 0, partAtk: 0, atkBonus: 0, maxHp: d.hp, hpBonus: 0, dmg: 0, armor: (d.kw && d.kw.armor) || 0,
+    move: { ...(d.move || { k: 'none' }) }, attack: { ...(d.attack || { k: 'none' }) }, kw: { ...(d.kw || {}) }, moveBonus: 0,
+    shield: false, poison: 0, disabledUntil: 0, fresh: fresh && !(d.kw && d.kw.swift), moved: false, attacked: false,
+    hijackFrom: null,
+    sockets: d.sockets ? d.sockets.slice() : null, parts: d.sockets ? d.sockets.map(() => null) : null,
+  };
+  if (u.kind === 'contraption') rebuild(u);
+  s.units.push(u);
+  emit({ e: 'spawn', uid: u.uid, card: id, owner: p, r, c, token });
+  return u;
+}
+
+function removeUnit(s, u) { // off the board; its cards go back to its owner's discard pile
+  const i = s.units.indexOf(u);
+  if (i < 0) return;
+  s.units.splice(i, 1);
+  const home = s.players[u.home];
+  if (!u.token) home.discard.push(u.card);
+  if (u.parts) for (const pid of u.parts) if (pid) home.discard.push(pid);
+}
+
+function destroy(s, u, src) {
+  removeUnit(s, u);
+  emit({ e: 'die', uid: u.uid, card: u.card });
+  if (src && s.units.includes(src) && src.kw.bloodlust && src.owner !== u.owner) {
+    src.atkBonus += 1;
+    emit({ e: 'buff', uid: src.uid, text: '+1 ATK' });
+  }
+}
+
+function hurt(s, u, n, src, how) { // straight damage: no armor, no shield
+  u.dmg += n;
+  emit({ e: 'damage', uid: u.uid, n, hp: hpOf(u), how });
+  if (hpOf(u) <= 0) destroy(s, u, src);
+}
+
+function hit(s, u, n, src, how) {
+  if (n <= 0 || !s.units.includes(u)) return 0;
+  if (u.shield) { u.shield = false; emit({ e: 'blocked', uid: u.uid }); return 0; }
+  if (src && src.kw.breaker && u.kind !== 'unit') n *= 2;
+  const dealt = Math.max(1, n - armorOf(s, u));
+  hurt(s, u, dealt, src, how);
+  return dealt;
+}
+
+function heal(s, u, n) {
+  const h = Math.min(n, u.dmg);
+  if (h > 0) { u.dmg -= h; emit({ e: 'heal', uid: u.uid, n: h, hp: hpOf(u) }); }
+}
+
+function hitKeep(s, p, n, how, src) {
+  if (n <= 0 || s.over) return;
+  const P = s.players[p];
+  P.keep = Math.max(0, P.keep - n);
+  emit({ e: 'keep', p, n, hp: P.keep, how, uid: src ? src.uid : undefined });
+  if (P.keep <= 0) { s.over = true; s.winner = 1 - p; emit({ e: 'win', p: 1 - p }); }
+}
+
+// ---------- movement (the chess part) ----------
+export function moveTargets(s, u) {
+  if (!canAct(s, u) || u.moved || u.attacked) return [];
+  const m = moveOf(u), out = [], phase = !!u.kw.phase;
+  if (m.k === 'step') { // king steps, breadth first
+    const seen = new Set([u.r * W + u.c]);
+    let frontier = [[u.r, u.c]];
+    for (let d = 0; d < m.n; d++) {
+      const next = [];
+      for (const [r, c] of frontier) for (const [dr, dc] of DIR8) {
+        const nr = r + dr, nc = c + dc, k = nr * W + nc;
+        if (!onBoard(nr, nc) || seen.has(k)) continue;
+        const occ = unitAt(s, nr, nc);
+        if (occ && !phase) continue;
+        seen.add(k); next.push([nr, nc]);
+        if (!occ) out.push([nr, nc]);
+      }
+      frontier = next;
+    }
+  } else if (m.k === 'march' || m.k === 'fly') {
+    const over = m.k === 'fly' || phase;
+    for (const [dr, dc] of m.k === 'march' ? DIR4 : DIR8) for (let i = 1; i <= m.n; i++) {
+      const nr = u.r + dr * i, nc = u.c + dc * i;
+      if (!onBoard(nr, nc)) break;
+      if (unitAt(s, nr, nc)) { if (over) continue; break; }
+      out.push([nr, nc]);
+    }
+  } else if (m.k === 'leap') {
+    for (const [dr, dc] of KNIGHT) {
+      const nr = u.r + dr, nc = u.c + dc;
+      if (onBoard(nr, nc) && !unitAt(s, nr, nc)) out.push([nr, nc]);
+    }
+  }
+  return out;
+}
+
+// ---------- attacks ----------
+// Every enemy the unit could hit if it stood at (r0, c0), plus {keep:true} for Siege weapons in range of the Keep
+export function targetsFrom(s, u, r0, c0) {
+  const a = u.attack, out = [];
+  if (a.k === 'none' || atkOf(s, u) <= 0) return out;
+  const foe = (v) => v && v.owner !== u.owner;
+  if (a.k === 'melee' || a.k === 'sweep') {
+    for (const [dr, dc] of DIR8) { const v = unitAt(s, r0 + dr, c0 + dc); if (foe(v)) out.push({ r: v.r, c: v.c }); }
+  } else if (a.k === 'shoot') {
+    for (const [dr, dc] of DIR4) for (let i = 1; i <= a.n; i++) {
+      const r = r0 + dr * i, c = c0 + dc * i;
+      if (!onBoard(r, c)) break;
+      const v = unitAt(s, r, c);
+      if (v && v !== u) { if (foe(v)) out.push({ r, c }); break; }
+    }
+  } else if (a.k === 'pierce') {
+    for (const [dr, dc] of DIR4) for (let i = 1; i <= a.n; i++) {
+      const r = r0 + dr * i, c = c0 + dc * i;
+      if (!onBoard(r, c)) break;
+      const v = unitAt(s, r, c);
+      if (foe(v)) out.push({ r, c });
+    }
+  } else if (a.k === 'lob' || a.k === 'zap') {
+    const min = a.k === 'lob' ? 2 : 1;
+    for (const v of s.units) {
+      if (!foe(v)) continue;
+      const d = cheb(r0, c0, v.r, v.c);
+      if (d >= min && d <= a.n) out.push({ r: v.r, c: v.c });
+    }
+  }
+  if (u.kw.siege && a.k === 'lob' && keepDist(u.owner, r0) <= a.n) out.push({ keep: true });
+  return out;
+}
+
+// Every tile the unit threatens from where it stands (for drawing ranges), whether or not an enemy is there
+export function rangeTiles(s, u) {
+  const a = u.attack, out = [];
+  if (a.k === 'melee' || a.k === 'sweep') {
+    for (const [dr, dc] of DIR8) if (onBoard(u.r + dr, u.c + dc)) out.push([u.r + dr, u.c + dc]);
+  } else if (a.k === 'shoot' || a.k === 'pierce') {
+    for (const [dr, dc] of DIR4) for (let i = 1; i <= a.n; i++) {
+      const r = u.r + dr * i, c = u.c + dc * i;
+      if (!onBoard(r, c)) break;
+      out.push([r, c]);
+      if (a.k === 'shoot' && unitAt(s, r, c)) break;
+    }
+  } else if (a.k === 'lob' || a.k === 'zap') {
+    const min = a.k === 'lob' ? 2 : 1;
+    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+      const d = cheb(u.r, u.c, r, c);
+      if (d >= min && d <= a.n) out.push([r, c]);
+    }
+  }
+  return out;
+}
+
+export function attackTargets(s, u) {
+  if (!canAct(s, u) || u.attacked || u.kw.sentry) return []; // Sentries only fire on their own, on the enemy's turn
+  return targetsFrom(s, u, u.r, u.c);
+}
+
+function strike(s, u, t, how) {
+  const n = atkOf(s, u), a = u.attack;
+  if (t.keep) {
+    emit({ e: 'attack', uid: u.uid, keep: true, p: 1 - u.owner, k: a.k, how });
+    hitKeep(s, 1 - u.owner, n, 'siege', u);
+    return;
+  }
+  const target = unitAt(s, t.r, t.c);
+  emit({ e: 'attack', uid: u.uid, r: t.r, c: t.c, k: a.k, how });
+  if (a.k === 'sweep') {
+    for (const v of DIR8.map(([dr, dc]) => unitAt(s, u.r + dr, u.c + dc)).filter((v) => v && v.owner !== u.owner)) hit(s, v, n, u);
+  } else if (a.k === 'pierce') {
+    const dr = Math.sign(t.r - u.r), dc = Math.sign(t.c - u.c), foes = [];
+    for (let i = 1; i <= a.n; i++) { const v = unitAt(s, u.r + dr * i, u.c + dc * i); if (v && v.owner !== u.owner) foes.push(v); }
+    for (const v of foes) hit(s, v, n, u);
+  } else {
+    hit(s, target, n, u);
+    const alive = s.units.includes(target);
+    if (u.kw.poison && alive) { target.poison = 2; emit({ e: 'status', uid: target.uid, text: 'Poisoned' }); }
+    if (u.kw.pull && alive && target.move.k !== 'none') {
+      const nr = target.r + Math.sign(u.r - target.r), nc = target.c + Math.sign(u.c - target.c);
+      if (onBoard(nr, nc) && !unitAt(s, nr, nc)) {
+        emit({ e: 'move', uid: target.uid, from: [target.r, target.c], to: [nr, nc], how: 'pull' });
+        target.r = nr; target.c = nc;
+      }
+    }
+    if (u.kw.chain) {
+      const around = DIR8.map(([dr, dc]) => unitAt(s, t.r + dr, t.c + dc)).filter((v) => v && v.owner !== u.owner && v !== target);
+      for (const v of around) hit(s, v, 1, u, 'chain');
+    }
+  }
+}
+
+// Sentries shoot the closest enemy in range; ties go to the weakest, then the oldest
+export function sentryTarget(s, t) {
+  const opts = targetsFrom(s, t, t.r, t.c).filter((x) => !x.keep);
+  if (!opts.length) return null;
+  const key = (x) => { const v = unitAt(s, x.r, x.c); return [cheb(t.r, t.c, x.r, x.c), hpOf(v), v.uid]; };
+  opts.sort((a, b) => { const A = key(a), B = key(b); return A[0] - B[0] || A[1] - B[1] || A[2] - B[2]; });
+  return opts[0];
+}
+
+// A unit in the enemy Keep row can Breach instead of attacking: it charges off the board into their Keep
+export function canBreach(s, u) {
+  return canAct(s, u) && !u.attacked && u.r === enemyKeepRow(u.owner) && atkOf(s, u) > 0 && u.move.k !== 'none';
+}
+// A breach deals double the unit's ATK; Breakers deal triple
+export const breachDamage = (s, u) => atkOf(s, u) * (RULES.breachMult + (u.kw.breaker ? 1 : 0)) + RULES.breachBonus;
+
+// ---------- cards ----------
+function emptiesInRow(s, row) {
+  const out = [];
+  for (let c = 0; c < W; c++) if (!unitAt(s, row, c)) out.push([row, c]);
+  return out;
+}
+
+function tacticOk(s, p, effect, u) {
+  switch (effect) {
+    case 'shield': return u.owner === p && !u.shield;
+    case 'offering': return u.owner === p;
+    case 'blink': return u.owner === p && u.move.k !== 'none' && blinkTargets(s, u).length > 0;
+    case 'mutagen': return u.owner === p && u.kind !== 'contraption';
+    case 'overclock': return u.owner === p && !isDisabled(s, u) && (u.fresh || u.moved || u.attacked) && (u.move.k !== 'none' || (u.attack.k !== 'none' && !u.kw.sentry));
+    case 'hijack': return u.owner !== p && u.kind === 'unit' && u.type === 'attack' && CARDS[u.card].cost <= 3;
+    case 'abduct': return u.owner !== p && u.kind !== 'contraption' && hpOf(u) <= 3;
+  }
+  return false;
+}
+
+function blinkTargets(s, u) {
+  const out = [];
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (!unitAt(s, r, c) && cheb(u.r, u.c, r, c) <= 3) out.push([r, c]);
+  return out;
+}
+
+// Where the card in hand slot i can go. mode 'tile' (pick one of tiles), 'lane' (pick a column), 'none' (just play it)
+export function playTargets(s, i) {
+  const p = s.active, id = s.players[p].hand[i];
+  if (!id) return null;
+  const d = CARDS[id], rows = ROWS[p];
+  if (d.form === 'unit' || d.form === 'structure' || d.form === 'frame') {
+    if (d.type === 'attack') {
+      const set = new Map();
+      for (const t of emptiesInRow(s, rows.front)) set.set(t[0] * W + t[1], t);
+      for (const u of s.units) if (u.owner === p && u.kw.deployPoint) for (const [dr, dc] of DIR8) {
+        const r = u.r + dr, c = u.c + dc;
+        if (onBoard(r, c) && !unitAt(s, r, c)) set.set(r * W + c, [r, c]);
+      }
+      return { mode: 'tile', tiles: [...set.values()] };
+    }
+    if (d.type === 'special') return { mode: 'tile', tiles: emptiesInRow(s, rows.keep) };
+    return { mode: 'tile', tiles: emptiesInRow(s, rows.wall) }; // Defense and frames
+  }
+  if (d.form === 'part') {
+    return { mode: 'tile', tiles: s.units.filter((u) => u.owner === p && u.kind === 'contraption' && u.sockets.some((k, j) => k === d.socket && !u.parts[j])).map((u) => [u.r, u.c]) };
+  }
+  if (d.target === 'none') return { mode: 'none', tiles: [] };
+  if (d.target === 'lane') {
+    const lanes = [0, 1, 2, 3, 4].filter((c) => s.units.some((u) => u.owner !== p && u.c === c));
+    return { mode: 'lane', lanes, tiles: lanes.flatMap((c) => [...Array(H).keys()].map((r) => [r, c])) };
+  }
+  return { mode: 'tile', tiles: s.units.filter((u) => tacticOk(s, p, d.effect, u)).map((u) => [u.r, u.c]), need2: d.effect === 'blink' };
+}
+
+export function play2Targets(s, i, r, c) {
+  const u = unitAt(s, r, c);
+  return u ? blinkTargets(s, u) : [];
+}
+
+export function canPlay(s, i) {
+  const p = s.active, id = s.players[p].hand[i];
+  if (!id || costOf(s, p, id) > s.players[p].cmd) return false;
+  const t = playTargets(s, i);
+  return t.mode === 'none' || t.tiles.length > 0;
+}
+
+function tactic(s, p, effect, a) {
+  const u = a.r != null ? unitAt(s, a.r, a.c) : null;
+  switch (effect) {
+    case 'ares': s.players[p].ares = 2; emit({ e: 'status', p, text: '+2 ATK for your Attack units' }); break;
+    case 'shield': u.shield = true; emit({ e: 'status', uid: u.uid, text: 'Shield' }); break;
+    case 'offering': {
+      const gain = (u.token ? 0 : CARDS[u.card].cost) + (u.parts ? u.parts.filter(Boolean).reduce((n, id) => n + CARDS[id].cost, 0) : 0);
+      emit({ e: 'sacrifice', uid: u.uid });
+      destroy(s, u, null);
+      s.players[p].cmd += gain;
+      emit({ e: 'status', p, text: `+${gain} Command` });
+      break;
+    }
+    case 'blink': emit({ e: 'move', uid: u.uid, from: [u.r, u.c], to: [a.r2, a.c2], how: 'blink' }); u.r = a.r2; u.c = a.c2; break;
+    case 'mutagen': u.atkBonus += 1; u.hpBonus += 2; u.maxHp += 2; emit({ e: 'buff', uid: u.uid, text: '+1 ATK +2 HP' }); break;
+    case 'overclock': u.fresh = false; u.moved = false; u.attacked = false; emit({ e: 'status', uid: u.uid, text: 'Overclocked' }); hurt(s, u, 1, null, 'overclock'); break;
+    case 'hijack':
+      u.hijackFrom = u.owner; u.owner = p; u.fresh = false; u.moved = false; u.attacked = false;
+      emit({ e: 'hijack', uid: u.uid, p });
+      break;
+    case 'abduct': emit({ e: 'abduct', uid: u.uid, r: u.r, c: u.c }); removeUnit(s, u); emit({ e: 'die', uid: u.uid, card: u.card, how: 'abduct' }); break;
+    case 'emp':
+      for (const v of s.units) if (v.owner !== p && v.c === a.c) v.disabledUntil = s.turn + 2;
+      emit({ e: 'emp', p, c: a.c });
+      break;
+  }
+}
+
+// ---------- leader powers ----------
+export function leaderTargets(s) {
+  const p = s.active;
+  if (s.players[p].faction === 'bb') return s.units.filter((u) => u.owner !== p).map((u) => [u.r, u.c]);
+  return null;
+}
+export function leaderUsable(s) {
+  const p = s.active, P = s.players[p];
+  if (s.over || P.charge < CHARGE) return false;
+  if (P.faction === 'bb') return s.units.some((u) => u.owner !== p);
+  if (P.faction === 'fs') return emptiesInRow(s, ROWS[p].front).length > 0;
+  return !P.freeWorkshop;
+}
+
+function useLeader(s, a) {
+  const p = s.active, P = s.players[p];
+  if (!leaderUsable(s)) throw new Error('Leader power is not ready');
+  let target = null;
+  if (P.faction === 'bb') {
+    target = unitAt(s, a.r, a.c);
+    if (!target || target.owner === p) throw new Error('Thunderbolt needs an enemy target');
+  }
+  P.charge = 0;
+  emit({ e: 'leader', p, faction: P.faction, r: a.r, c: a.c });
+  if (P.faction === 'bb') hit(s, target, 3, null, 'bolt');
+  else if (P.faction === 'fs') {
+    const row = ROWS[p].front;
+    let n = 0;
+    for (const c of [2, 1, 3, 0, 4]) if (n < 2 && !unitAt(s, row, c)) { spawn(s, p, 'fs_skitter', row, c, { token: true, fresh: false }); n++; }
+  } else P.freeWorkshop = true;
+}
+
+// ---------- turns ----------
+function draw(s, p, n) {
+  const P = s.players[p];
+  for (let k = 0; k < n; k++) {
+    if (!P.deck.length) {
+      if (!P.discard.length) break;
+      P.deck = P.discard; P.discard = [];
+      shuffle(P, P.deck);
+      emit({ e: 'reshuffle', p });
+    }
+    P.hand.push(P.deck.pop());
+  }
+}
+
+export const commandFor = (P, p) => Math.min(RULES.p1Start - 1 + P.turns, MAX_CMD) + (p === 1 && P.turns <= RULES.p2Turns ? RULES.p2Bonus : 0);
+
+function startTurn(s, p) {
+  s.turn += 1; s.active = p;
+  const P = s.players[p];
+  P.turns += 1; P.ares = 0; P.freeWorkshop = false;
+  emit({ e: 'turn', p, n: P.turns });
+  if (P.turns >= RULES.clock) { hitKeep(s, p, P.turns - RULES.clock + 1, 'clock'); if (s.over) return; }
+  const mine = s.units.filter((u) => u.owner === p);
+  for (const u of mine) { u.fresh = false; u.moved = false; u.attacked = false; }
+  for (const u of mine) if (u.poison > 0 && s.units.includes(u)) { u.poison -= 1; hurt(s, u, 1, null, 'poison'); }
+  for (const u of s.units.filter((v) => v.owner === p)) {
+    if (!s.units.includes(u)) continue;
+    if (u.kw.regen) heal(s, u, u.kw.regen);
+    if (u.kw.repair) for (const [dr, dc] of DIR8) {
+      const v = unitAt(s, u.r + dr, u.c + dc);
+      if (v && v.owner === p) heal(s, v, u.kw.repair);
+    }
+    if (u.kw.brood) {
+      const f = fwd(p);
+      for (const [dr, dc] of [[f, 0], [f, -1], [f, 1], [0, -1], [0, 1], [-f, -1], [-f, 0], [-f, 1]]) {
+        const r = u.r + dr, c = u.c + dc;
+        if (onBoard(r, c) && !unitAt(s, r, c)) { spawn(s, p, 'fs_skitter', r, c, { token: true }); break; }
+      }
+    }
+  }
+  const relics = RELICS.filter(([r, c]) => { const u = unitAt(s, r, c); return u && u.owner === p; }).length;
+  const income = s.units.filter((u) => u.owner === p && u.kw.income).length;
+  P.cmd = commandFor(P, p) + relics + income;
+  emit({ e: 'command', p, n: P.cmd, relics, income });
+  P.charge = Math.min(CHARGE, P.charge + 1);
+  draw(s, p, HAND - P.hand.length);
+}
+
+// What happens when the active player ends their turn: stolen units go home, Zeus strikes, then the other side's
+// defenses react (their Sentries fire, then their Keep's guns). Also used to preview incoming fire.
+export function endEffects(s) {
+  const p = s.active, q = 1 - p, P = s.players[p];
+  for (const u of s.units) if (u.hijackFrom != null) {
+    u.owner = u.hijackFrom; u.hijackFrom = null; u.moved = true; u.attacked = true;
+    emit({ e: 'release', uid: u.uid });
+  }
+  for (const z of s.units.filter((u) => u.owner === p && u.kw.zeus)) {
+    if (!s.units.includes(z)) continue;
+    const foes = s.units.filter((u) => u.owner === q && atkOf(s, u) > 0);
+    if (!foes.length) continue;
+    foes.sort((a, b) => atkOf(s, b) - atkOf(s, a) || hpOf(b) - hpOf(a) || a.uid - b.uid);
+    emit({ e: 'zeus', uid: z.uid, r: foes[0].r, c: foes[0].c });
+    hit(s, foes[0], 2, null, 'lightning');
+  }
+  for (const t of s.units.filter((u) => u.owner === q && u.kw.sentry)) {
+    if (!s.units.includes(t) || isDisabled(s, t)) continue;
+    const pick = sentryTarget(s, t);
+    if (pick) strike(s, t, pick, 'sentry');
+  }
+  const kr = ROWS[q].keep;
+  for (const u of s.units.filter((v) => v.owner === p && v.r === kr)) {
+    if (!s.units.includes(u)) continue;
+    emit({ e: 'keepgun', p: q, r: u.r, c: u.c });
+    hit(s, u, 1, null, 'keep');
+  }
+  P.ares = 0; P.freeWorkshop = false;
+}
+
+function endTurn(s, keep) {
+  const p = s.active, q = 1 - p, P = s.players[p];
+  const k = Number.isInteger(keep) && keep >= 0 && keep < P.hand.length ? keep : -1;
+  const kept = k >= 0 ? P.hand[k] : null;
+  P.discard.push(...P.hand.filter((_, j) => j !== k));
+  P.hand = kept ? [kept] : [];
+  emit({ e: 'end', p, kept: !!kept });
+  endEffects(s);
+  if (s.over) return;
+  if (!s.players[q].joined) { s.awaitingJoin = true; s.active = q; return; }
+  startTurn(s, q);
+}
+
+// ---------- actions ----------
+function doJoin(s, a) {
+  const P = s.players[1];
+  if (P.joined) throw new Error('That seat is taken');
+  if (!DECKS[a.faction]) throw new Error('Unknown faction');
+  P.faction = a.faction; P.name = (a.name || '').slice(0, 24) || P.name; P.joined = true;
+  P.deck = DECKS[a.faction].slice();
+  shuffle(P, P.deck);
+  emit({ e: 'join', p: 1, faction: a.faction });
+  if (s.awaitingJoin) { s.awaitingJoin = false; startTurn(s, 1); }
+}
+
+function doPlay(s, a) {
+  const p = s.active, P = s.players[p], id = P.hand[a.i];
+  if (!id) throw new Error('No such card');
+  const d = CARDS[id], cost = costOf(s, p, id);
+  if (cost > P.cmd) throw new Error('Not enough Command');
+  const t = playTargets(s, a.i);
+  if (t.mode !== 'none' && !t.tiles.some(([r, c]) => r === a.r && c === a.c)) throw new Error('Not a valid target');
+  if (t.need2 && !play2Targets(s, a.i, a.r, a.c).some(([r, c]) => r === a.r2 && c === a.c2)) throw new Error('Not a valid destination');
+  P.cmd -= cost;
+  P.hand.splice(a.i, 1);
+  emit({ e: 'play', p, card: id, r: a.r, c: a.c, cost });
+  if (d.form === 'unit' || d.form === 'structure' || d.form === 'frame') {
+    spawn(s, p, id, a.r, a.c);
+    if (d.kw && d.kw.swarm) for (const dc of [-1, 1]) {
+      const c = a.c + dc;
+      if (onBoard(a.r, c) && !unitAt(s, a.r, c)) { spawn(s, p, id, a.r, c, { token: true }); break; }
+    }
+  } else if (d.form === 'part') {
+    const u = unitAt(s, a.r, a.c);
+    const j = u.sockets.findIndex((k, j) => k === d.socket && !u.parts[j]);
+    u.parts[j] = id;
+    rebuild(u);
+    emit({ e: 'attach', uid: u.uid, card: id });
+  } else {
+    P.discard.push(id);
+    tactic(s, p, d.effect, a);
+  }
+}
+
+function mine(s, uid) {
+  const u = unitById(s, uid);
+  if (!u || u.owner !== s.active) throw new Error('Not your unit');
+  return u;
+}
+
+export function apply(s, a) {
+  const outer = EV;
+  EV = [];
+  try {
+    if (s.over) throw new Error('The game is over');
+    if (s.awaitingJoin && a.t !== 'join') throw new Error('Waiting for the other player to join');
+    switch (a.t) {
+      case 'join': doJoin(s, a); break;
+      case 'play': doPlay(s, a); break;
+      case 'move': {
+        const u = mine(s, a.u);
+        if (!moveTargets(s, u).some(([r, c]) => r === a.r && c === a.c)) throw new Error("Can't move there");
+        emit({ e: 'move', uid: u.uid, from: [u.r, u.c], to: [a.r, a.c] });
+        u.r = a.r; u.c = a.c; u.moved = true;
+        break;
+      }
+      case 'attack': {
+        const u = mine(s, a.u), ts = attackTargets(s, u);
+        const t = a.keep ? ts.find((x) => x.keep) : ts.find((x) => x.r === a.r && x.c === a.c);
+        if (!t) throw new Error("Can't attack that");
+        u.attacked = true; u.moved = true;
+        strike(s, u, t, 'attack');
+        break;
+      }
+      case 'breach': {
+        const u = mine(s, a.u);
+        if (!canBreach(s, u)) throw new Error("Can't breach yet");
+        const n = breachDamage(s, u);
+        emit({ e: 'breach', uid: u.uid, r: u.r, c: u.c, n, p: 1 - u.owner, stays: RULES.breachStays });
+        if (RULES.breachStays) { u.attacked = true; u.moved = true; } else removeUnit(s, u);
+        hitKeep(s, 1 - u.owner, n, 'breach', null);
+        break;
+      }
+      case 'leader': useLeader(s, a); break;
+      case 'end': endTurn(s, a.keep); break;
+      default: throw new Error('Unknown action ' + a.t);
+    }
+    return EV;
+  } finally {
+    EV = outer;
+  }
+}
+
+// What the enemy's defenses will do if you end your turn now (nothing is changed)
+export function previewEnd(s) {
+  const c = clone(s), outer = EV;
+  EV = [];
+  try { endEffects(c); return { events: EV, after: c }; } finally { EV = outer; }
+}
+
+// Every action the active player could take right now except ending the turn (for the bot and the tests)
+export function legalActions(s) {
+  const out = [], p = s.active, P = s.players[p];
+  if (s.over) return out;
+  if (s.awaitingJoin) return out;
+  const seen = new Set();
+  P.hand.forEach((id, i) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (costOf(s, p, id) > P.cmd) return;
+    const t = playTargets(s, i);
+    if (t.mode === 'none') out.push({ t: 'play', i });
+    else if (t.mode === 'lane') for (const c of t.lanes) out.push({ t: 'play', i, r: 0, c });
+    else for (const [r, c] of t.tiles) {
+      if (t.need2) for (const [r2, c2] of play2Targets(s, i, r, c)) out.push({ t: 'play', i, r, c, r2, c2 });
+      else out.push({ t: 'play', i, r, c });
+    }
+  });
+  for (const u of s.units) {
+    if (u.owner !== p) continue;
+    for (const [r, c] of moveTargets(s, u)) out.push({ t: 'move', u: u.uid, r, c });
+    for (const x of attackTargets(s, u)) out.push(x.keep ? { t: 'attack', u: u.uid, keep: 1 } : { t: 'attack', u: u.uid, r: x.r, c: x.c });
+    if (canBreach(s, u)) out.push({ t: 'breach', u: u.uid });
+  }
+  if (leaderUsable(s)) {
+    const lt = leaderTargets(s);
+    if (lt) for (const [r, c] of lt) out.push({ t: 'leader', r, c });
+    else out.push({ t: 'leader' });
+  }
+  return out;
+}
+
+// Replays a list of turns (each a list of actions) from a fresh game
+export function replay(setup, turns) {
+  const s = newGame(setup);
+  for (const turn of turns) for (const a of turn) apply(s, a);
+  return s;
+}
+
+// For the tests: put a card on the board directly
+export const _test = { spawn: (s, p, id, r, c, opts) => spawn(s, p, id, r, c, opts) };
