@@ -9,7 +9,7 @@ const out = path.resolve(process.argv[2] || 'shots');
 fs.mkdirSync(out, { recursive: true });
 const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((f) => fs.existsSync(f));
 const URL = process.env.URL || 'http://localhost:5178/';
-const browser = await puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--autoplay-policy=no-user-gesture-required'] });
+const browser = await puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
 const errors = [];
 async function page(w, h, scale = 1, mobile = false) {
   const p = await browser.newPage();

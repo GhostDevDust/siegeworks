@@ -7,6 +7,7 @@ import * as L from './link.js';
 import * as PF from './profile.js';
 import { h, artUrl, leaderUrl, unitArt, ICONS, cardEl, unitCardEl, leaderEl, keywordList, unitStatus } from './ui.js';
 import { sfx, unlock, isMuted, setMuted } from './sfx.js';
+import { createBoard3D } from './board3d.js';
 
 const app = document.getElementById('app');
 const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level';
@@ -17,12 +18,11 @@ const G = {
   undo: [], acts: [], sel: null, pinned: -1, busy: false, speed: 1, confirmEnd: false,
   el: null, tok: new Map(), names: {}, logLines: [], threats: true,
 };
-let T = 72;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms * G.speed));
 
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#m=') && !G.busy) openFromHash(); });
-window.addEventListener('resize', () => { if (G.el) { layout(); render(); } });
+window.addEventListener('resize', () => { if (G.el) { layout(); render(); } if (G.fortResize) G.fortResize(); });
 // Test hooks for the screenshot script
 window.__sw = {
   G, E, start: (o) => startLocal(o),
@@ -32,6 +32,9 @@ window.__sw = {
   act: (a, o) => act(a, o),
   fast() { G.speed = 0.02; },
   result() { showResult(); },
+  // where a tile is on the screen (page coordinates), so a test can click it like a person would
+  tileScreen(r, c) { const rect = G.el.board.getBoundingClientRect(); const [x, y] = G.b3.screenOfTile(r, c); return [rect.left + x, rect.top + y]; },
+  fortTileScreen(r, c) { const rect = document.querySelector('.fort3d').getBoundingClientRect(); const [x, y] = G.fortB3.screenOfTile(r, c); return [rect.left + x, rect.top + y]; },
   // the bot's plan for whoever's turn it is, as a list of actions (the soak test plays them through the real UI)
   plan: () => botTurn(E.clone(G.s), { level: 'medium' }),
 };
@@ -39,8 +42,15 @@ window.__sw = {
 if (location.hash.startsWith('#m=')) openFromHash(); else showTitle();
 
 // ================= menus =================
+function teardown() { // leave the game screen: stop the 3D board
+  if (G.b3) { G.b3.dispose(); G.b3 = null; }
+  if (G.fortB3) { G.fortB3.dispose(); G.fortB3 = null; G.fortResize = null; }
+  G.el = null;
+}
+
 function showTitle() {
-  G.mode = null; G.el = null;
+  teardown();
+  G.mode = null;
   closeOverlays();
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   const saved = Object.values(L.savedMatches()).sort((a, b) => b.updated - a.updated);
@@ -98,6 +108,7 @@ function factionChips(selected, onPick, withRandom) {
 }
 
 function showSetup(mode) {
+  teardown();
   const st = { a: null, b: mode === 'bot' ? 'random' : null, nameA: localStorage.getItem(NAME_KEY) || '', nameB: '' };
   const draw = () => {
     const ready = st.a && st.b;
@@ -146,6 +157,7 @@ function showSetup(mode) {
 }
 
 function showJoin(rec) {
+  teardown();
   const st = { f: null, name: localStorage.getItem(NAME_KEY) || '' };
   const host = `${rec.n0} (${FACTIONS[rec.f0].name})`;
   const draw = () => app.replaceChildren(h('div.screen', {},
@@ -234,8 +246,9 @@ async function openFromHash() {
 }
 
 function beginGame() {
-  G.undo = []; G.acts = []; G.sel = null; G.pinned = -1; G.busy = false; G.speed = 1; G.confirmEnd = false;
-  G.tok = new Map(); G.names = {}; G.logLines = [];
+  teardown();
+  G.undo = []; G.acts = []; G.sel = null; G.pinned = -1; G.busy = false; G.speed = 1; G.confirmEnd = false; G.hover = -1;
+  G.names = {}; G.logLines = [];
   buildGame();
   layout();
   render();
@@ -244,21 +257,9 @@ function beginGame() {
 // ================= the game screen =================
 function buildGame() {
   closeOverlays();
-  const tiles = [];
-  const board = h('div.board', {});
-  for (let sr = 0; sr < E.H; sr++) for (let sc = 0; sc < E.W; sc++) {
-    const t = h('div.tile', { onclick: () => { const [r, c] = fromScreen(sr, sc); onTile(r, c); } });
-    t.dataset.sr = sr; t.dataset.sc = sc;
-    tiles.push(t); board.append(t);
-  }
-  const tokens = h('div.tokens'), fx = h('div.fx');
-  const ground = { top: h('div.ground.top'), mid: h('div.ground.mid'), bottom: h('div.ground.bottom') };
-  board.prepend(ground.top, ground.mid, ground.bottom);
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'threats');
-  board.append(tokens, svg, fx);
+  const board = h('div.board3d');
   const el = G.el = {
-    board, tiles, tokens, fx, svg, ground,
+    board,
     oppWho: h('div.who'), oppPills: h('div.pills'),
     enemyKeep: h('div.keepbar.enemy', { onclick: () => onLifeBar(1 - G.view) }), myKeep: h('div.keepbar.mine', { onclick: () => onLifeBar(G.view) }),
     strip: h('div.strip-info', { onclick: openInfoModal }), info: h('div.info'), log: h('div.log'),
@@ -272,19 +273,18 @@ function buildGame() {
       h('section.arena', {}, el.enemyKeep, el.wrap, el.myKeep, el.strip),
       h('aside.side', {}, el.info, el.log)),
     h('footer.dock', {}, h('div.controls', {}, el.leader, el.cmd, el.undo, el.end), el.hand)));
+  G.b3 = createBoard3D(board, {
+    onTile: (r, c) => onTile(r, c),
+    onHover: (k) => { if (k !== G.hover) { G.hover = k; if (G.b3) G.b3.setHighlights({ ...highlights(), hover: k }); } },
+    speed: () => G.speed,
+  });
 }
 
 function layout() {
-  const g = app.querySelector('.game');
-  g.style.setProperty('--t', '40px');
-  const w = G.el.wrap.clientWidth - 12, hgt = G.el.wrap.clientHeight - 16;
-  T = Math.max(40, Math.min(112, Math.floor(Math.min(w / 5, hgt / 7))));
-  g.style.setProperty('--t', T + 'px');
+  const w = G.el.wrap.clientWidth, hgt = G.el.wrap.clientHeight;
+  G.b3.resize(w, hgt);
 }
 
-const toScreen = (r, c) => (G.view === 0 ? [r, c] : [E.H - 1 - r, E.W - 1 - c]);
-const fromScreen = (sr, sc) => (G.view === 0 ? [sr, sc] : [E.H - 1 - sr, E.W - 1 - sc]);
-const center = (r, c) => { const [sr, sc] = toScreen(r, c); return { x: sc * T + T / 2, y: sr * T + T / 2 }; };
 const has = (list, r, c) => list.some((t) => (Array.isArray(t) ? t[0] === r && t[1] === c : t.r === r && t.c === c));
 const myTurn = () => G.s && !G.busy && !G.s.over && !G.s.awaitingJoin && G.human[G.s.active] && G.s.active === G.view && (G.mode !== 'link' || G.s.active === G.seat);
 const nameOf = (p) => G.s.players[p].name;
@@ -306,49 +306,20 @@ function render() {
     h('span.pill', { title: 'Their leader power charges' }, 'Power ', h('b', {}, `${Q.charge}/${E.CHARGE}`)));
   // the Keeps
   lifeBar(G.el.enemyKeep, foe); lifeBar(G.el.myKeep, me);
-  // what's selected
+  // the battlefield
   const hl = highlights();
-  // the ground: each side's half is painted in its faction's colours
-  G.el.ground.top.className = `ground top g-${Q.faction || 'none'}`;
-  G.el.ground.bottom.className = `ground bottom g-${P.faction || 'none'}`;
-  // tiles
-  for (const t of G.el.tiles) {
-    const sr = +t.dataset.sr, sc = +t.dataset.sc, [r, c] = fromScreen(sr, sc);
-    const zone = sr <= 2 ? 'foe' : sr >= 4 ? 'mine' : 'mid';
-    let cls = `tile ${zone}${(sr + sc) % 2 ? ' alt' : ''}`;
-    if (E.RELICS.some(([rr, cc]) => rr === r && cc === c)) cls += ' relic';
-    if (E.isMoat(s, r, c)) cls += ' moat';
-    const trap = s.traps.find((x) => x.r === r && x.c === c && x.owner === me);
-    if (trap && G.mode !== 'hotseat') cls += ' mytrap ' + trap.id;
-    const k = r * E.W + c;
-    if (hl.target.has(k)) cls += ' target';
-    if (hl.move.has(k)) cls += ' move';
-    if (hl.blink.has(k)) cls += ' blink';
-    if (hl.lane.has(k)) cls += ' lane';
-    if (hl.range.has(k)) cls += ' range';
-    if (hl.dock.has(k)) cls += ' dock';
-    t.className = cls;
-    t.style.left = sc * T + 'px'; t.style.top = sr * T + 'px';
-    t.style.setProperty('--hl', hl.color);
-    const lbl = sc === 4 ? ['Keep', 'Wall', 'Front', 'Field', 'Front', 'Wall', 'Keep'][sr] : '';
-    const key = lbl + (trap && G.mode !== 'hotseat' ? trap.id : '');
-    if (t.dataset.key !== key) {
-      t.dataset.key = key;
-      t.replaceChildren(...[lbl ? h('span.rowlbl', {}, lbl) : null, trap && G.mode !== 'hotseat' ? h('span.trapmark', { title: `Your hidden ${CARDS[trap.id].name}: ${CARDS[trap.id].text}` }, trap.id === 'f_snare' ? 'snare' : 'spikes') : null].filter(Boolean));
-    }
-  }
-  // units
-  const seen = new Set();
-  const threat = myTurn() && G.threats ? threatMap() : { by: new Map(), lines: [] };
+  const ready = new Set(), done = new Set();
   for (const u of s.units) {
-    seen.add(u.uid);
-    let el = G.tok.get(u.uid);
-    if (!el) { el = h('div.tok'); G.el.tokens.append(el); G.tok.set(u.uid, el); placeTok(el, u.r, u.c); }
-    drawTok(el, u, threat.by.get(u.uid));
-    placeTok(el, u.r, u.c);
+    if (u.owner !== s.active) continue;
+    if (myTurn() && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canDock(s, u))) ready.add(u.uid);
+    else if (!u.kw.sentry && !u.fresh && (u.attacked || u.moved)) done.add(u.uid);
   }
-  for (const [uid, el] of G.tok) if (!seen.has(uid)) { el.remove(); G.tok.delete(uid); }
-  drawThreatLines(threat.lines);
+  const selUid = G.sel?.kind === 'card2' ? E.unitAt(s, G.sel.r, G.sel.c)?.uid : G.sel?.uid;
+  G.b3.setView(me);
+  G.b3.sync(s, { me, showTraps: G.mode !== 'hotseat', ready, done, sel: selUid, info: (u) => tagInfo(u, done.has(u.uid)) });
+  G.b3.setHighlights({ ...hl, hover: G.hover });
+  const threat = myTurn() && G.threats ? threatMap() : { by: new Map(), lines: [] };
+  G.b3.setThreats(threat.lines, threat.by);
   renderDock();
   renderInfo();
   renderLog();
@@ -377,37 +348,17 @@ function lifeBar(bar, p) {
   bar.replaceChildren(...kids);
 }
 
-function placeTok(el, r, c) {
-  const [sr, sc] = toScreen(r, c);
-  el.style.transform = `translate(${sc * T}px, ${sr * T}px)`;
-}
-
-function drawTok(el, u, threat) {
-  const s = G.s, me = G.view, mine = u.owner === me;
-  const ready = myTurn() && u.owner === s.active && (E.moveTargets(s, u).length || E.attackTargets(s, u).length || E.canDock(s, u));
-  const done = u.owner === s.active && !u.kw.sentry && !u.fresh && (u.attacked || (u.moved && !E.attackTargets(s, u).length && !E.canDock(s, u)));
-  const sel = G.sel && (G.sel.uid === u.uid || (G.sel.kind === 'card2' && G.sel.r === u.r && G.sel.c === u.c));
-  el.className = `tok ${mine ? 'me' : 'foe'} ${u.kind}${CARDS[u.card].form === 'fort' ? ' fort' : ''}${ready ? ' ready' : ''}${done ? ' done' : ''}${sel ? ' sel' : ''}${E.isDisabled(s, u) ? ' disabled' : ''}${u.kw.king ? ' king' : ''}${u.kw.synapse ? ' synapse' : ''}${u.docked ? ' core' : ''}${u.kw.colossus ? ' colossus' : ''}`;
-  const icons = [];
-  if (u.kw.sentry) icons.push(h('span.ic.sentry', { title: 'Sentry', html: ICONS.sentry }));
-  if (u.shield) icons.push(h('span.ic.shield', { title: 'Shield', html: ICONS.shield }));
-  if (u.poison) icons.push(h('span.ic.poison', { title: 'Poisoned', html: ICONS.poison }));
-  if (E.isDisabled(s, u)) icons.push(h('span.ic.emp', { title: 'EMP', html: ICONS.emp }));
-  if (u.fresh && u.owner === s.active && !u.kw.sentry && (u.move.k !== 'none' || u.attack.k !== 'none')) icons.push(h('span.ic.zz', { title: 'Just arrived' }, 'z'));
-  if (u.hijackFrom != null) icons.push(h('span.ic', { title: 'Mind-controlled' }, '?'));
-  const kids = [h('div.disc', { style: { backgroundImage: `url(${unitArt(u)})` } }), h('div.icons', {}, icons)];
-  if (u.kw.king) kids.push(h('div.crown', { title: 'King', html: ICONS.crown }));
-  if (u.kw.synapse) kids.push(h('div.crown.hive', { title: 'Synapse', html: ICONS.hive }));
-  if (u.docked) kids.push(h('div.parts.coreparts', {}, COLOSSUS.map((id) => (u.docked.includes(id) ? h('i', { title: CARDS[id].name, style: { backgroundImage: `url(${artUrl(id)})` } }) : h('i.empty', { title: `${CARDS[id].name}: not docked yet` })))));
-  if (u.attack.k !== 'none' || u.attack2) kids.push(h('div.badge.atk', {}, E.atkOf(s, u)));
-  kids.push(h('div.badge.hp' + (u.dmg > 0 ? '.hurt' : ''), {}, E.hpOf(u)));
-  const arm = E.armorOf(s, u);
-  if (arm) kids.push(h('div.badge.arm', { title: 'Armor' }, `◆${arm}`));
-  if (u.kind === 'contraption') kids.push(h('div.parts', {}, u.parts.map((p, j) => (p ? h('i', { title: CARDS[p].name, style: { backgroundImage: `url(${artUrl(p)})` } }) : h('i.empty', { title: `Empty ${u.sockets[j]} socket` })))));
-  if (threat) kids.push(h('div.threat', {}, threat.dies ? `−${threat.n} ✖` : `−${threat.n}`));
-  if (myTurn() && u.owner === s.active && E.canDock(s, u)) kids.push(h('div.breachtag.docktag', {}, 'DOCK'));
-  el.replaceChildren(...kids);
-  el.dataset.uid = u.uid;
+// The little tag under each piece: ATK, HP, armor and status icons
+function tagInfo(u, dim) {
+  const s = G.s, icons = [];
+  if (u.kw.sentry) icons.push(`<i class="ic sentry" title="Sentry">${ICONS.sentry}</i>`);
+  if (u.shield) icons.push(`<i class="ic shield" title="Shield">${ICONS.shield}</i>`);
+  if (u.poison) icons.push(`<i class="ic poison" title="Poisoned">${ICONS.poison}</i>`);
+  if (E.isDisabled(s, u)) icons.push(`<i class="ic emp" title="Frozen">${ICONS.emp}</i>`);
+  if (u.fresh && u.owner === s.active && !u.kw.sentry && (u.move.k !== 'none' || u.attack.k !== 'none')) icons.push('<i class="ic zz" title="Just arrived">z</i>');
+  if (u.hijackFrom != null) icons.push('<i class="ic" title="Mind-controlled">?</i>');
+  if (myTurn() && u.owner === s.active && E.canDock(s, u)) icons.push('<i class="ic dock">DOCK</i>');
+  return { atk: u.attack.k !== 'none' || u.attack2 ? E.atkOf(s, u) : null, hp: E.hpOf(u), armor: E.armorOf(s, u), icons: icons.join(''), dim };
 }
 
 // What the enemy's defenses (and your own end-of-turn effects) would do if you ended the turn now
@@ -424,28 +375,15 @@ function threatMap() {
   return { by, lines, src };
 }
 
-function drawThreatLines(lines) {
-  const svg = G.el.svg;
-  svg.replaceChildren();
-  for (const [a, b, kind] of lines) {
-    const B = center(...b);
-    const A = center(...a);
-    const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    ln.setAttribute('x1', A.x); ln.setAttribute('y1', A.y); ln.setAttribute('x2', B.x); ln.setAttribute('y2', B.y);
-    ln.setAttribute('stroke', kind === 'zeus' ? '#8fd3ff' : '#ff5c50'); ln.setAttribute('stroke-width', '2.5'); ln.setAttribute('stroke-dasharray', '6 5'); ln.setAttribute('opacity', '.8');
-    svg.append(ln);
-  }
-}
-
 function highlights() {
-  const s = G.s, out = { target: new Set(), move: new Set(), blink: new Set(), lane: new Set(), range: new Set(), dock: new Set(), color: 'var(--gold)' };
+  const s = G.s, out = { target: new Set(), move: new Set(), blink: new Set(), lane: new Set(), range: new Set(), dock: new Set(), colorKey: 'gold' };
   const add = (set, list) => { for (const t of list) { const [r, c] = Array.isArray(t) ? t : [t.r, t.c]; if (r != null) set.add(r * E.W + c); } };
   const sel = G.sel;
   if (!sel) return out;
   const mine = myTurn();
   if (sel.kind === 'card' && mine) {
     const id = s.players[s.active].hand[sel.i], t = E.playTargets(s, sel.i);
-    out.color = `var(--${CARDS[id].type})`;
+    out.colorKey = CARDS[id].type;
     if (t.mode === 'lane') add(out.lane, t.tiles); else add(out.target, t.tiles);
   } else if (sel.kind === 'card2' && mine) {
     add(out.blink, E.play2Targets(s, sel.i, sel.r, sel.c));
@@ -458,7 +396,7 @@ function highlights() {
       add(out.move, E.moveTargets(s, u));
       const at = E.attackTargets(s, u);
       add(out.target, at);
-      out.color = 'var(--foe)';
+      out.colorKey = 'foe';
       const core = E.canDock(s, u);
       if (core) add(out.dock, [[core.r, core.c]]);
       if (!at.length) add(out.range, E.rangeTiles(s, u));
@@ -707,7 +645,7 @@ async function handoff() {
       h('p', {}, 'Pass the device over. Your hand stays hidden until you tap.'),
       h('button.btn.primary', { onclick: () => { ov.remove(); res(); } }, 'Start my turn')));
   });
-  G.view = s.active; G.tok.forEach((el) => el.remove()); G.tok.clear();
+  G.view = s.active; G.b3.clearUnits();
   render();
   banner('Your turn');
 }
@@ -726,62 +664,9 @@ async function finish() {
 }
 
 // ================= animation =================
-function tokOf(uid) { return G.tok.get(uid); }
-function ensureTok(uid, fallback) {
-  let el = G.tok.get(uid);
-  if (el) return el;
-  const u = E.unitById(G.s, uid) || fallback;
-  if (!u) return null;
-  el = h('div.tok'); G.el.tokens.append(el); G.tok.set(uid, el);
-  if (u.maxHp != null) drawTok(el, u);
-  else { el.className = `tok ${u.owner === G.view ? 'me' : 'foe'} unit`; el.replaceChildren(h('div.disc', { style: { backgroundImage: `url(${artUrl(u.card)})` } })); }
-  placeTok(el, u.r, u.c);
-  return el;
-}
-function fxAt(cls, x, y, size = T) { const el = h('div.' + cls, { style: { left: x - size / 2 + 'px', top: y - size / 2 + 'px', width: size + 'px', height: size + 'px' } }); G.el.fx.append(el); setTimeout(() => el.remove(), 900); return el; }
-function float(text, x, y, kind = 'dmg') { const el = h('div.float.' + kind, { style: { left: x + 'px', top: y + 'px' } }, text); G.el.fx.append(el); setTimeout(() => el.remove(), 950); }
-function tokPoint(uid) { const u = E.unitById(G.s, uid); if (u) return center(u.r, u.c); const el = tokOf(uid); if (!el) return null; const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform); return m ? { x: +m[1] + T / 2, y: +m[2] + T / 2 } : null; }
-function tokPointDom(uid) { const el = tokOf(uid); if (!el) return tokPoint(uid); const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform); return m ? { x: +m[1] + T / 2, y: +m[2] + T / 2 } : null; }
-async function projectile(from, to, cls = 'shot', arc = 0) {
-  if (!from || !to || G.speed < 0.2) return;
-  const el = h('div.' + cls.split(' ').join('.'), { style: { left: '0px', top: '0px' } });
-  G.el.fx.append(el);
-  const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 - arc };
-  const anim = el.animate([{ transform: `translate(${from.x}px, ${from.y}px)` }, { transform: `translate(${mid.x}px, ${mid.y}px)`, offset: 0.5 }, { transform: `translate(${to.x}px, ${to.y}px)` }], { duration: 300 * G.speed + 20, easing: 'ease-in' });
-  await anim.finished.catch(() => {});
-  el.remove();
-}
-async function lunge(uid, to) {
-  const el = tokOf(uid), from = tokPointDom(uid);
-  if (!el || !from || !to || G.speed < 0.2) return;
-  const base = el.style.transform, dx = (to.x - from.x) * 0.38, dy = (to.y - from.y) * 0.38;
-  const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(base);
-  const bx = +m[1], by = +m[2];
-  el.style.zIndex = 9;
-  await el.animate([{ transform: base }, { transform: `translate(${bx + dx}px, ${by + dy}px)` }, { transform: base }], { duration: 260 * G.speed + 20, easing: 'ease-in-out' }).finished.catch(() => {});
-  el.style.zIndex = '';
-}
-function setBadge(uid, cls, val) { const el = tokOf(uid); const b = el && el.querySelector('.badge.' + cls); if (b) b.textContent = val; }
-
-// Which unit stands where, as the screen shows it right now (the state has already moved on)
-function domPositions() {
-  const m = new Map();
-  for (const [uid, el] of G.tok) {
-    const mm = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(el.style.transform);
-    if (!mm) continue;
-    const [r, c] = fromScreen(Math.round(+mm[2] / T), Math.round(+mm[1] / T));
-    m.set(r * E.W + c, uid);
-  }
-  return m;
-}
-
 async function animate(events, { replay }) {
-  const s = G.s;
-  const pos = domPositions();
-  const forget = (uid) => { for (const [k, v] of pos) if (v === uid) pos.delete(k); };
+  const s = G.s, B = G.b3;
   for (const e of events) {
-    if (e.e === 'move') { forget(e.uid); pos.set(e.to[0] * E.W + e.to[1], e.uid); }
-    if (e.e === 'spawn') pos.set(e.r * E.W + e.c, e.uid);
     const N = (uid) => (G.names[uid] ? G.names[uid].name : 'unit');
     const sideCls = (p) => (p === G.view ? 'me' : 'foe');
     switch (e.e) {
@@ -795,7 +680,7 @@ async function animate(events, { replay }) {
       case 'play': {
         const d = CARDS[e.card];
         log(sideCls(e.p), `${s.players[e.p].name} plays ${d.name}`);
-        if (replay) {
+        if (replay) { // show the card they played, then it lands on the board
           const r = G.el.board.getBoundingClientRect();
           const fly = cardEl(e.card, { big: true, cls: 'playfly' });
           fly.style.left = r.left + r.width / 2 + 'px'; fly.style.top = r.top + r.height / 2 + 'px'; fly.style.position = 'fixed';
@@ -806,172 +691,78 @@ async function animate(events, { replay }) {
       }
       case 'spawn': {
         G.names[e.uid] = { name: CARDS[e.card].name, owner: e.owner };
-        const el = ensureTok(e.uid, { uid: e.uid, card: e.card, owner: e.owner, r: e.r, c: e.c });
-        if (el && G.speed > 0.2) el.animate([{ opacity: 0, transform: el.style.transform + ' scale(.4)' }, { opacity: 1, transform: el.style.transform }], { duration: 260 });
+        const u = E.unitById(s, e.uid) || { uid: e.uid, card: e.card, owner: e.owner, r: e.r, c: e.c, parts: null, docked: null, kw: {} };
         sfx('deploy');
-        await wait(200);
+        await B.spawn(u);
         break;
       }
       case 'attach': {
-        const p = tokPointDom(e.uid);
-        if (p) { fxAt('flash', p.x, p.y); float(`+${CARDS[e.card].name}`, p.x, p.y - T / 3, 'info'); }
-        const u = E.unitById(s, e.uid), el = tokOf(e.uid);
-        if (u && el) drawTok(el, u);
+        const u = E.unitById(s, e.uid);
+        if (u) await B.rebuild(u);
+        B.text(e.uid, `+${CARDS[e.card].name}`);
         sfx('deploy');
-        await wait(300);
+        await wait(250);
         break;
       }
-      case 'move': {
-        const el = tokOf(e.uid);
-        if (el) placeTok(el, e.to[0], e.to[1]);
-        if (e.how === 'blink' || e.how === 'pull') { const p = center(e.to[0], e.to[1]); fxAt('flash bolt', p.x, p.y); }
-        sfx('move');
-        await wait(e.how ? 320 : 300);
-        break;
-      }
+      case 'move': sfx('move'); await B.move(e.uid, e.to, e.how); break;
       case 'attack': {
-        const from = tokPointDom(e.uid);
-        const to = center(e.r, e.c);
-        const target = N(pos.get(e.r * E.W + e.c));
-        log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)}${e.how === 'sentry' ? ' (Sentry)' : ''} → ${target}`);
-        if (e.k === 'melee' || e.k === 'sweep') { sfx('hit'); await lunge(e.uid, to); }
-        else if (e.k === 'zap') { sfx('zap'); await projectile(from, to, 'shot zap'); }
-        else { sfx(e.k === 'beam' ? 'bolt' : 'shoot'); await projectile(from, to, e.k === 'beam' ? 'shot zap' : e.how === 'sentry' ? 'shot sentry' : 'shot', e.k === 'lob' ? T * 1.2 : 0); }
+        log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)}${e.how === 'sentry' ? ' (Sentry)' : ''} → ${N(B.unitAt(e.r, e.c))}`);
+        sfx(e.k === 'melee' || e.k === 'sweep' ? 'hit' : e.k === 'zap' ? 'zap' : e.k === 'beam' ? 'bolt' : 'shoot');
+        await B.attack(e.uid, [e.r, e.c], e.k, e.how);
         break;
       }
       case 'damage': {
-        const p = tokPointDom(e.uid);
-        if (p) { float(`−${e.n}`, p.x, p.y - T * 0.15); const el = tokOf(e.uid); if (el && G.speed > 0.2) el.querySelector('.disc')?.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }], { duration: 180 }); }
-        setBadge(e.uid, 'hp', Math.max(0, e.hp));
         if (e.how === 'poison') log('', `${N(e.uid)} takes 1 poison`);
-        else if (e.how === 'clock') log('', `The siege drags on: ${N(e.uid)} crumbles for ${e.n}`);
         else if (e.how === 'explosion') log('', `${N(e.uid)} is caught in the blast`);
+        else if (e.how === 'trap') log('', `${N(e.uid)} takes ${e.n} from the trap`);
         sfx('hit');
-        await wait(170);
+        B.hp(e.uid, Math.max(0, e.hp));
+        await B.damage(e.uid, e.n);
         break;
       }
-      case 'blocked': { const p = tokPointDom(e.uid); if (p) float('Blocked!', p.x, p.y, 'info'); log('', `${N(e.uid)}'s Shield blocks the hit`); await wait(250); break; }
-      case 'die': {
-        forget(e.uid);
-        const el = tokOf(e.uid), p = tokPointDom(e.uid);
-        if (p) fxAt(e.how === 'abduct' ? 'flash bolt' : 'flash die', p.x, p.y, T * 1.2);
-        log('', `✖ ${N(e.uid)} ${e.how === 'abduct' ? 'is abducted' : 'is destroyed'}`);
-        sfx('die');
-        if (el) { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); G.tok.delete(e.uid); }
-        await wait(260);
-        break;
-      }
-      case 'heal': { const p = tokPointDom(e.uid); if (p) float(`+${e.n}`, p.x, p.y, 'heal'); setBadge(e.uid, 'hp', e.hp); sfx('heal'); await wait(150); break; }
+      case 'blocked': log('', `${N(e.uid)}'s Shield blocks the hit`); await B.text(e.uid, 'Blocked!'); break;
+      case 'die': log('', `✖ ${N(e.uid)} ${e.how === 'abduct' ? 'is abducted' : 'is destroyed'}`); sfx('die'); await B.die(e.uid, e.how); break;
+      case 'heal': sfx('heal'); B.hp(e.uid, e.hp); await B.heal(e.uid, e.n); break;
       case 'buff': case 'status': {
-        const p = e.uid != null ? tokPointDom(e.uid) : null;
-        if (p) float(e.text, p.x, p.y - T / 3, 'info');
-        else if (e.p != null) banner(e.text);
-        if (e.uid != null) log('', `${N(e.uid)}: ${e.text}`); else log('', e.text);
-        await wait(e.uid != null ? 280 : 500);
+        if (e.uid != null) { log('', `${N(e.uid)}: ${e.text}`); await B.text(e.uid, e.text); }
+        else { log('', e.text); if (e.p != null) banner(e.text); await wait(500); }
         break;
       }
-      case 'dock': {
-        const el = tokOf(e.uid);
-        log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)} docks onto the Colossus`);
-        if (el && G.speed > 0.2) {
-          const [sr, sc] = toScreen(e.to[0], e.to[1]);
-          await el.animate([{ transform: el.style.transform }, { transform: `translate(${sc * T}px, ${sr * T}px) scale(.5)`, opacity: 0.3 }], { duration: 420, easing: 'ease-in' }).finished.catch(() => {});
-        }
-        if (el) { el.remove(); G.tok.delete(e.uid); }
-        sfx('deploy');
-        break;
-      }
+      case 'dock': log(sideCls(G.names[e.uid]?.owner), `${N(e.uid)} docks onto the Colossus`); sfx('deploy'); await B.dock(e.uid, e.core); break;
       case 'colossus': {
-        const p = tokPointDom(e.uid);
         banner('COLOSSUS ASSEMBLED');
         log(sideCls(e.p), `${s.players[e.p].name}'s Colossus is complete!`);
-        if (p) { fxAt('flash bolt', p.x, p.y, T * 2.4); fxAt('flash', p.x, p.y, T * 1.6); }
-        const el = tokOf(e.uid), u = E.unitById(s, e.uid);
-        if (el && u) drawTok(el, u);
         sfx('boom');
-        await wait(1100);
+        const u = E.unitById(s, e.uid);
+        if (u) await B.rebuild(u);
+        await wait(900);
         break;
       }
       case 'rage': {
         banner('The hive rages');
         log(sideCls(e.p), `A Synapse falls: ${s.players[e.p].name}'s swarm gets +1 ATK`);
-        for (const u of s.units) if (u.owner === e.p && u.attack.k !== 'none') { const p = tokPointDom(u.uid); if (p) float('+1', p.x, p.y - T / 3, 'info'); }
         sfx('zap');
+        for (const u of s.units) if (u.owner === e.p && u.attack.k !== 'none') B.text(u.uid, '+1 ATK');
         await wait(700);
         break;
       }
-      case 'petrify': {
-        const p = center(e.r, e.c);
-        fxAt('flash', p.x, p.y, T * 1.4);
-        float('Stone!', p.x, p.y - T / 3, 'info');
-        log('', `Medusa turns ${N(e.target)} to stone`);
-        sfx('zap');
-        await wait(450);
-        break;
-      }
-      case 'explode': {
-        const p = center(e.r, e.c);
-        fxAt('flash die', p.x, p.y, T * 3);
-        sfx('boom');
-        log('', 'BOOM! The cart explodes');
-        await wait(350);
-        break;
-      }
-      case 'stasis': {
-        const p = center(e.r, e.c);
-        fxAt('flash bolt', p.x, p.y, T * 3);
-        sfx('zap');
-        log(sideCls(e.p), 'Stasis Field: time stops');
-        await wait(450);
-        break;
-      }
-      case 'trap': {
-        const p = center(e.r, e.c);
-        fxAt('flash die', p.x, p.y, T * 1.4);
-        float(e.id === 'f_snare' ? 'Snared!' : 'Spikes!', p.x, p.y - T / 2, 'info');
-        log(sideCls(e.owner), `${N(e.uid)} steps on a hidden ${CARDS[e.id].name}`);
-        sfx('hit');
-        await wait(500);
-        break;
-      }
-      case 'oil': {
-        const p = center(e.r, e.c);
-        fxAt('flash', p.x, p.y, T * 3);
-        log('', 'Boiling oil pours down from the walls');
-        sfx('boom');
-        await wait(350);
-        break;
-      }
-      case 'clock': {
-        const p = tokPointDom(e.uid);
-        if (p) float('The siege drags on', p.x, p.y - T / 2, 'info');
-        await wait(300);
-        break;
-      }
-      case 'zeus': {
-        const p = center(e.r, e.c);
-        fxAt('flash bolt', p.x, p.y, T * 1.6); sfx('bolt');
-        log('', `Zeus hurls lightning at ${N(pos.get(e.r * E.W + e.c))}`);
-        await wait(350);
-        break;
-      }
+      case 'petrify': log('', `Medusa turns ${N(e.target)} to stone`); sfx('zap'); B.area(e.r, e.c, 0xb8c0c8, 1.3); await B.textAt(e.r, e.c, 'Stone!'); break;
+      case 'explode': log('', 'BOOM! The cart explodes'); sfx('boom'); await B.explode(e.r, e.c); break;
+      case 'stasis': log(sideCls(e.p), 'Stasis Field: time stops'); sfx('zap'); await B.area(e.r, e.c, 0x6cbcff, 2.8); break;
+      case 'trap': log(sideCls(e.owner), `${N(e.uid)} steps on a hidden ${CARDS[e.id].name}`); sfx('hit'); await B.trap(e.r, e.c, e.id); B.textAt(e.r, e.c, e.id === 'f_snare' ? 'Snared!' : 'Spikes!'); break;
+      case 'oil': log('', 'Boiling oil pours down from the walls'); sfx('boom'); await B.oil(e.r, e.c); break;
+      case 'zeus': log('', `Zeus hurls lightning at ${N(B.unitAt(e.r, e.c))}`); sfx('bolt'); await B.bolt(e.r, e.c); break;
       case 'leader': {
         const f = FACTIONS[e.faction];
         banner(f.leader.power);
         log(sideCls(e.p), `${s.players[e.p].name} uses ${f.leader.power}`);
-        if (e.faction === 'bb' && e.r != null) { const p = center(e.r, e.c); fxAt('flash bolt', p.x, p.y, T * 1.8); sfx('bolt'); }
-        await wait(600);
+        if (e.faction === 'bb' && e.r != null) { sfx('bolt'); await B.bolt(e.r, e.c); } else await wait(500);
         break;
       }
-      case 'emp': {
-        const [, sc] = toScreen(0, e.c);
-        const el = h('div.lanefx', { style: { left: sc * T + 'px' } }); G.el.fx.append(el); setTimeout(() => el.remove(), 700);
-        sfx('zap'); log(sideCls(e.p), 'EMP blast'); await wait(450);
-        break;
-      }
-      case 'hijack': case 'release': { const p = tokPointDom(e.uid); if (p) { fxAt('flash bolt', p.x, p.y); float(e.e === 'hijack' ? 'Mind-controlled!' : 'Released', p.x, p.y - T / 3, 'info'); } log('', `${N(e.uid)} ${e.e === 'hijack' ? 'is mind-controlled' : 'snaps out of it'}`); await wait(350); break; }
-      case 'abduct': { const p = center(e.r, e.c); fxAt('flash bolt', p.x, p.y, T * 1.5); sfx('zap'); await wait(300); break; }
-      case 'sacrifice': { const p = tokPointDom(e.uid); if (p) fxAt('flash die', p.x, p.y); log('', `${N(e.uid)} is offered to the gods`); await wait(200); break; }
+      case 'emp': log(sideCls(e.p), 'EMP blast'); sfx('zap'); await B.lane(e.c); break;
+      case 'hijack': case 'release': log('', `${N(e.uid)} ${e.e === 'hijack' ? 'is mind-controlled' : 'snaps out of it'}`); B.flash(e.uid, 0xa77bff); await B.text(e.uid, e.e === 'hijack' ? 'Mind-controlled!' : 'Released'); break;
+      case 'abduct': sfx('zap'); await B.area(e.r, e.c, 0x9fdcff, 1.3); break;
+      case 'sacrifice': log('', `${N(e.uid)} is offered to the gods`); await B.flash(e.uid, 0xff3b30); break;
       case 'reshuffle': log('', `${s.players[e.p].name} reshuffles their discard pile`); break;
       case 'join': banner(`${s.players[1].name} joins as ${FACTIONS[e.faction].name}`); await wait(700); break;
       default: break;
@@ -1039,12 +830,14 @@ function showResult() {
 // ================= the fortress =================
 // What you start every match with: your King (or Synapses) and the walls, towers and traps you built, on your three rows
 function showFort(faction = 'bb') {
-  G.mode = null; G.el = null;
+  teardown();
+  G.mode = null;
   closeOverlays();
   const P = G.profile;
   let fort = PF.fortFor(P, faction);
-  let pick = 'f_wall'; // the piece being placed, or 'life' to move the King / a Synapse
-  let moving = -1;
+  let pick = 'f_wall'; // the piece being placed
+  let moving = -1;     // which King / Synapse is being moved, if any
+  let hover = -1;
   const lifeId = faction === 'bb' ? 'bb_king' : faction === 'mc' ? 'mc_core' : 'fs_synapse';
   const at = (rel, c) => {
     const li = fort.life.findIndex(([r, cc]) => r === rel && cc === c);
@@ -1052,43 +845,54 @@ function showFort(faction = 'bb') {
     const pi = fort.pieces.findIndex(([, r, cc]) => r === rel && cc === c);
     return pi >= 0 ? { piece: pi, id: fort.pieces[pi][0] } : null;
   };
-  const tryFort = (next, okMsg) => {
+  const tryFort = (next) => {
     const bad = E.fortProblem(faction, next);
     if (bad) { toast(bad, 'info'); return false; }
-    fort = next; if (okMsg) sfx('click');
+    fort = next; sfx('click');
     return true;
   };
   const onTileClick = (rel, c) => {
-    const here = at(rel, c);
-    const next = structuredClone(fort);
-    if (moving >= 0) { // put the King / Synapse down here
+    const here = at(rel, c), next = structuredClone(fort);
+    if (moving >= 0) {
       if (here) { moving = here.life ?? -1; draw(); return; }
       next.life[moving] = [rel, c];
-      if (tryFort(next, true)) moving = -1;
+      if (tryFort(next)) moving = -1;
       draw(); return;
     }
     if (here && here.life != null) { moving = here.life; draw(); return; }
-    if (here) { next.pieces.splice(here.piece, 1); fort = next; sfx('click'); draw(); return; } // take it out
+    if (here) { next.pieces.splice(here.piece, 1); fort = next; sfx('click'); draw(); return; }
     next.pieces.push([pick, rel, c]);
-    tryFort(next, true);
+    tryFort(next);
     draw();
+  };
+  // the fortress as a little game state the 3D board can draw: your side only, as player 1 at the bottom
+  const asState = () => {
+    let uid = 1;
+    const unit = (id, r, c) => { const d = CARDS[id]; return { uid: uid++, card: id, owner: 0, r, c, parts: null, docked: id === 'mc_core' ? [] : null, kw: { ...(d.kw || {}) }, dmg: 0, attack: d.attack || { k: 'none' }, attack2: null, maxHp: d.hp }; };
+    const units = fort.life.map(([rel, c]) => unit(lifeId, E.H - 1 - rel, c));
+    const traps = [], moat = [];
+    for (const [id, rel, c] of fort.pieces) {
+      const d = CARDS[id], r = E.H - 1 - rel;
+      if (d.trap) traps.push({ owner: 0, id, r, c }); else if (d.terrain) moat.push(r * E.W + c); else units.push(unit(id, r, c));
+    }
+    return { players: [{ faction }, { faction: null }], units, traps, moat };
+  };
+  const host = h('div.fort3d');
+  const b3 = G.fortB3 = createBoard3D(host, {
+    framing: 'mine', groundFirst: true,
+    onTile: (r, c) => { if (r >= E.H - 3) onTileClick(E.H - 1 - r, c); },
+    onHover: (k) => { hover = k; b3.setHighlights({ hover: k }); },
+  });
+  G.fortResize = () => { const w = host.clientWidth; b3.resize(w, Math.min(460, Math.max(240, w * 0.62))); };
+  const sync = () => {
+    const st = asState();
+    const movingUid = moving >= 0 ? st.units[moving].uid : null;
+    b3.sync(st, { me: 0, showTraps: true, ready: new Set(), done: new Set(), sel: movingUid,
+      info: (u) => ({ atk: u.attack.k !== 'none' ? CARDS[u.card].atk : null, hp: CARDS[u.card].hp, armor: (CARDS[u.card].kw && CARDS[u.card].kw.armor) || 0, icons: u.kw.sentry ? `<i class="ic sentry">${ICONS.sentry}</i>` : '' }) });
+    b3.setHighlights({ hover });
   };
   const draw = () => {
     const cost = E.fortCost(fort), bad = E.fortProblem(faction, fort);
-    const grid = h('div.fortgrid.g-' + faction);
-    for (const rel of [2, 1, 0]) for (let c = 0; c < E.W; c++) {
-      const here = at(rel, c);
-      const tile = h('button.forttile' + (rel === 0 ? '.keep' : rel === 1 ? '.wall' : '.front'), { onclick: () => onTileClick(rel, c) });
-      if (c === 4) tile.append(h('span.rowlbl', {}, ['Keep', 'Wall', 'Front'][rel]));
-      if (here && here.life != null) tile.append(h('div.fortpiece.life' + (moving === here.life ? '.moving' : ''), { style: { backgroundImage: `url(${artUrl(lifeId)})` } }, h('span', { html: faction === 'fs' ? ICONS.hive : ICONS.crown })));
-      else if (here) {
-        const d = CARDS[here.id];
-        if (d.terrain === 'moat') tile.classList.add('moat');
-        else if (d.trap) tile.append(h('span.trapmark', {}, here.id === 'f_snare' ? 'snare' : 'spikes'));
-        else tile.append(h('div.fortpiece', { style: { backgroundImage: `url(${artUrl(here.id)})` }, title: d.name }));
-      }
-      grid.append(tile);
-    }
     const palette = FORT_PIECES.map((id) => {
       const d = CARDS[id];
       return h('button.fortpick' + (pick === id && moving < 0 ? '.on' : ''), { onclick: () => { pick = id; moving = -1; draw(); } },
@@ -1101,12 +905,11 @@ function showFort(faction = 'bb') {
       h('p.tagline', {}, `Every match starts with this already built on your side of the map. ${FORT_BUDGET} points to spend. Traps are hidden from your opponent.`),
       factionChips(faction, (f) => showFort(f)),
       h('div.fortbuilder', {},
-        h('div.panel', {},
+        h('div.panel.fortview', {},
           h('h3', {}, `${FACTIONS[faction].name} fortress: ${cost}/${FORT_BUDGET} points`),
           h('div.fortmeter', {}, h('i', { style: { width: Math.min(100, cost / FORT_BUDGET * 100) + '%' } })),
           h('p.forthint', {}, moving >= 0 ? `Tap a tile to move your ${faction === 'fs' ? 'Synapse' : 'King'}.` : `Tap a tile to build a ${CARDS[pick].name} there. Tap something you built to take it down. Tap your ${faction === 'fs' ? 'Synapses' : 'King'} to move ${faction === 'fs' ? 'one' : 'him'}.`),
-          h('div.fortfield', {}, h('span', {}, 'the Field, then the enemy, are this way ↑')),
-          grid,
+          host,
           bad ? h('p', { style: { color: '#ff9b8f', fontSize: '13px' } }, bad) : h('p', { style: { color: 'var(--good)', fontSize: '13px' } }, 'Ready. Save it to use it in your next match.')),
         h('div.panel.fortpalette', {}, h('h3', {}, 'Build'), palette)),
       h('div.actionbar', {},
@@ -1115,13 +918,16 @@ function showFort(faction = 'bb') {
         h('button.btn', { onclick: () => { fort = { life: fort.life, pieces: [] }; moving = -1; draw(); } }, 'Clear'),
         h('button.btn.primary', { disabled: !!bad, onclick: () => { P.forts[faction] = structuredClone(fort); PF.saveProfile(P); toast('Fortress saved. Your next match starts with it.', 'info'); } }, 'Save fortress'))));
     window.scrollTo(0, y);
+    G.fortResize();
+    sync();
   };
   draw();
 }
 
 // ================= decks =================
 function showDecks(faction = 'bb') {
-  G.mode = null; G.el = null;
+  teardown();
+  G.mode = null;
   closeOverlays();
   const P = G.profile;
   let list = PF.deckFor(P, faction);

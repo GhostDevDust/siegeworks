@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const puppeteer = require(process.env.PUPPETEER_DIR || 'puppeteer-core');
 const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((f) => fs.existsSync(f));
 const URL = process.env.URL || 'http://localhost:5178/';
-const browser = await puppeteer.launch({ executablePath: exe, headless: 'new' });
+const browser = await puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errors = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function open(ctx, url, w = 390, h = 844) {

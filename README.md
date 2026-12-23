@@ -19,7 +19,7 @@ Double-click `Play.cmd` (or run `node tools/serve.mjs`) and open http://localhos
 
 ## Code
 
-Plain ES modules, no build step, no dependencies.
+Plain ES modules, no build step. The only library is three.js (r187, in `vendor/`, copied from the other games).
 
 ```
 index.html, style.css
@@ -29,11 +29,12 @@ src/bot.js       the computer player at three levels (tries every move, scores t
                  fire, guards its King); also the Hard bot's decks
 src/link.js      packs a match (with both decks) into a link and back; matches saved in this browser
 src/profile.js   your collection, decks, fortresses and card rewards (localStorage)
-src/main.js      the screens, the board, input, animations, the three modes
+src/main.js      the screens, input, the three modes, and turning game events into animations
+src/board3d.js   the 3D board: map, bases, a low-poly model for every card, highlights, picking, animations
 src/ui.js        card faces and unit descriptions
 src/sfx.js       synthesized sounds
 art/cards/       card art (local Stable Diffusion, DreamShaper 8); art/raw/ has the full-size renders
-art/board/       the painted ground for each faction's half and the field
+art/board/       painted ground textures (from the 2D board; the 3D board draws its own ground now)
 ```
 
 ## Tools
@@ -45,7 +46,8 @@ node tools/sim.mjs 16         bot against bot, every faction pairing: game lengt
 node tools/pace.mjs 3         which cards each faction plays, and how fast the Colossus comes together
 node tools/watch.mjs bb mc 7  one bot game, the board printed every turn
 node tools/shots.mjs out      screenshots on desktop and phone (needs the server running, and puppeteer-core:
-                              set PUPPETEER_DIR to a folder that has it, e.g. the cutout project's node_modules)
+                              set PUPPETEER_DIR to a folder that has it, e.g. the cutout project's node_modules;
+                              it runs Chrome with software WebGL so the 3D board renders headless)
 node tools/soak.mjs           plays through the real UI: a whole bot game, then a friend match by link between two browsers
 python tools/sd_cards.py      card art from ComfyUI (only cards without art; or name cards, --seed N, --sheet)
 python tools/sd_board.py      the board's painted ground and the fortress pieces

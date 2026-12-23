@@ -100,9 +100,23 @@ row 5   [ your WALL row  ]   your Defense units, towers and contraptions
 row 6   [ your KEEP row  ]   your King or Synapses, Special units
 ```
 
-5 lanes by 7 rows, 35 tiles: big enough for flanking, small enough for a phone. Each side's half is painted in its
-faction's ground (a marble courtyard, an alien hive floor, a steel factory deck) with a muddy field in between, and
-your fortress stands on it. **Relics:** holding one (a unit on it when your turn starts) gives +1 Command.
+5 lanes by 7 rows, 35 tiles: big enough for flanking, small enough for a phone. **Relics:** holding one (a unit on it
+when your turn starts) gives +1 Command.
+
+**How it looks (rebuilt Dec 23 after Dustin's "picture it as a kind of tower defense where when the cards are played
+they turn into little assets on the board"):** a small 3D tabletop seen from above at an angle (three.js).
+- Each side's **base** stands at its end of the map: a Greek temple with columns and braziers (Bloodbath), purple hive
+  mounds with glowing spires (Farsiders), a steel factory with smokestacks (Mech). You see the enemy's base across
+  the field and the front of your own.
+- Every card on the board is a little low-poly **piece** on a coloured base (blue yours, red theirs, bright blue when
+  it can still act). Spartans with crested helmets and spears, a Minotaur with an axe, bug-like Skitterlings, pink
+  Synapse brains, robots, gatling turrets, Tesla coils, and contraptions that show their parts: a catapult on a cart,
+  a ram, a Trojan Horse on wheels. The Colossus Core visibly grows legs, a hull, a drill arm and a cannon arm, and
+  becomes a bigger, gold-ringed Colossus.
+- Your fortress stands on your rows as stone walls, watchtowers with archers, a gatehouse, a cauldron of oil, banners
+  and moats of water. Your hidden traps show as spike pits and snares only on your screen.
+- Units walk, lunge, shoot arcs and bolts, flash when hit and fall over when destroyed. A small tag under each piece
+  shows ATK | HP (and armor), plus status icons.
 
 ## A turn
 
