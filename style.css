@@ -307,3 +307,38 @@ input[type=text] { background: #0f1218; border: 1px solid var(--line); color: va
 .b3-float.dmg { color: #ff6b5e; } .b3-float.heal { color: #6dffa4; } .b3-float.info { color: var(--gold); font-size: 14px; }
 .fortview { display: flex; flex-direction: column; }
 @media (max-width: 520px) { .b3-tag b { min-width: 13px; height: 13px; font-size: 9.5px; padding: 0 2px; } .b3-tag .ic { height: 13px; min-width: 13px; } }
+
+/* ---------- polish: title backdrop, tips, final round, keys ---------- */
+.title3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 1.4s ease; }
+.title3d.on { opacity: .55; }
+.title3d .b3-overlay { display: none; }
+.title3d::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 70% 60% at 50% 42%, rgba(14,16,22,.15), rgba(14,16,22,.9) 78%); }
+#app { position: relative; z-index: 1; }
+.banner.long { animation-duration: 2.2s; }
+.banner small { display: block; font-family: system-ui, sans-serif; font-size: max(13px, .36em); letter-spacing: .04em; font-weight: 600; color: var(--text); margin: 6px auto 0; text-align: center; white-space: normal; width: min(80vw, 440px); }
+.pill.turn-ind.urgent { color: #ffd0c8; border-color: #9a3d35; background: rgba(217,71,61,.2); animation: urgent 1.8s ease-in-out infinite; }
+@keyframes urgent { 50% { box-shadow: 0 0 12px rgba(255,92,80,.55); } }
+.coach { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 5; width: min(360px, calc(100% - 20px)); background: rgba(23,26,34,.96); border: 1px solid #5a4a22; border-radius: 12px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.55); font-size: 13px; color: #d9dce3; animation: coachin .35s ease-out; }
+.coach b { color: var(--gold); }
+.coach .row { display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end; }
+@keyframes coachin { from { opacity: 0; transform: translate(-50%, -8px); } }
+.keys { font-size: 11.5px; }
+kbd { display: inline-block; min-width: 1.5em; padding: 0 .35em; border: 1px solid #3a4152; border-bottom-width: 2px; border-radius: 4px; background: #1e222c; color: var(--text); font: 700 11px/1.5 system-ui, sans-serif; text-align: center; }
+.hand.busy { pointer-events: none; }
+.hand.busy .card { filter: saturate(.75) brightness(.85); transition: filter .2s; }
+
+/* Landscape screens (laptops, tablets on their side): the board gets the height. The King bars sit on the board's
+   top and bottom edges, and the controls stand beside the hand instead of above it. */
+@media (min-width: 700px) and (min-aspect-ratio: 5/4) {
+  .arena { position: relative; }
+  .arena .keepbar { position: absolute; left: 50%; translate: -50% 0; z-index: 4; margin: 0; box-shadow: 0 4px 14px rgba(0,0,0,.55); }
+  .arena .keepbar.enemy { top: 9px; }
+  .arena .keepbar.mine { bottom: 9px; }
+  .arena .keepbar.mine::before { bottom: auto; top: -7px; }
+  .arena .strip-info { margin-top: 4px; }
+  .coach { top: 48px; }
+  .dock { display: flex; align-items: center; justify-content: center; gap: 14px; padding-top: 8px; }
+  .controls { order: 2; display: grid; grid-template-columns: auto auto; gap: 8px; margin: 0; }
+  .controls .endturn { grid-column: span 1; }
+  .hand { --hw: min(calc((100vw - 380px) / 5), 118px, 15vh); }
+}

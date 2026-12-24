@@ -17,6 +17,9 @@ Double-click `Play.cmd` (or run `node tools/serve.mjs`) and open http://localhos
 - **Your decks:** build 20-card decks from the cards you've won (3 per win, 1 per loss). Saved in this browser.
 - **Pass and play:** two people on one screen.
 
+On a computer: hover a piece to read it; 1-9 pick a card, Esc cancels, Z undoes, L uses the leader power, Space ends
+the turn. The in-game menu has sound, Sentry warnings, animation speed and tips on/off.
+
 ## Code
 
 Plain ES modules, no build step. The only library is three.js (r187, in `vendor/`, copied from the other games).
@@ -30,7 +33,8 @@ src/bot.js       the computer player at three levels (tries every move, scores t
 src/link.js      packs a match (with both decks) into a link and back; matches saved in this browser
 src/profile.js   your collection, decks, fortresses and card rewards (localStorage)
 src/main.js      the screens, input, the three modes, and turning game events into animations
-src/board3d.js   the 3D board: map, bases, a low-poly model for every card, highlights, picking, animations
+src/board3d.js   the 3D board: map, bases, a low-poly model for every card, highlights, picking, animations and
+                 effects (also the slowly turning backdrop on the main menu)
 src/ui.js        card faces and unit descriptions
 src/sfx.js       synthesized sounds
 art/cards/       card art (local Stable Diffusion, DreamShaper 8); art/raw/ has the full-size renders

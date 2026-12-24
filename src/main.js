@@ -10,19 +10,44 @@ import { sfx, unlock, isMuted, setMuted } from './sfx.js';
 import { createBoard3D } from './board3d.js';
 
 const app = document.getElementById('app');
-const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level';
+const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level', PACE_KEY = 'siegeworks:pace', TIPS_KEY = 'siegeworks:tips';
 const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const G = {
   mode: null, s: null, view: 0, seat: 0, human: [true, true], rec: null, setup: null,
   level: localStorage.getItem(LEVEL_KEY) || 'medium', matchKey: null, profile: PF.loadProfile(),
   undo: [], acts: [], sel: null, pinned: -1, busy: false, speed: 1, confirmEnd: false,
   el: null, tok: new Map(), names: {}, logLines: [], threats: true,
+  pace: Number(localStorage.getItem(PACE_KEY)) || 1, // 1 = normal animations, 0.5 = fast
+  hover: -1, hoverUid: null, coach: null, titleB3: null,
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms * G.speed));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * G.speed * G.pace));
 
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#m=') && !G.busy) openFromHash(); });
-window.addEventListener('resize', () => { if (G.el) { layout(); render(); } if (G.fortResize) G.fortResize(); });
+window.addEventListener('resize', () => { if (G.el) { layout(); render(); } if (G.fortResize) G.fortResize(); if (G.titleResize) G.titleResize(); });
+// Keys on a computer: 1-9 pick a card, Esc cancels (or closes a dialog), Z undoes, Space or Enter ends the turn, L the leader power
+window.addEventListener('keydown', (e) => {
+  const t = e.target, tag = t && t.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+  if (e.key === 'Escape') {
+    const ov = [...document.querySelectorAll('.overlay.closable')].pop();
+    if (ov) ov.remove();
+    else if (G.el && (G.sel || G.confirmEnd)) { G.sel = null; G.confirmEnd = false; render(); }
+    return;
+  }
+  if (!G.el || !G.s || document.querySelector('.overlay')) return; // a dialog is open: leave the keys to it
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'z' || e.key === 'Z') { undo(); return; }
+  if (e.key === 'l' || e.key === 'L') { onLeader(); return; }
+  if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    if (tag === 'BUTTON') t.blur(); // don't also press whichever button was clicked last
+    if (!e.repeat) onEnd();
+    return;
+  }
+  if (/^[1-9]$/.test(e.key) && myTurn()) { const i = Number(e.key) - 1; if (i < G.s.players[G.s.active].hand.length) onCard(i); }
+});
 // Test hooks for the screenshot script
 window.__sw = {
   G, E, start: (o) => startLocal(o),
@@ -44,6 +69,9 @@ if (location.hash.startsWith('#m=')) openFromHash(); else showTitle();
 // ================= menus =================
 function teardown() { // leave the game screen: stop the 3D board
   if (G.b3) { G.b3.dispose(); G.b3 = null; }
+  if (G.titleB3) { G.titleB3.dispose(); G.titleB3 = null; G.titleResize = null; }
+  document.querySelector('.title3d')?.remove();
+  hideCoach();
   if (G.fortB3) { G.fortB3.dispose(); G.fortB3 = null; G.fortResize = null; }
   G.el = null;
 }
@@ -67,6 +95,24 @@ function showTitle() {
       h('button.btn', { onclick: showRules }, 'How to play')),
     saved.length ? matchList(saved) : null,
     h('p.tagline', { style: { marginTop: '14px', fontSize: '12px' } }, 'A Ghost Dev Dust prototype')));
+  titleDiorama();
+}
+
+// Behind the main menu: a match a few rounds in, turning slowly on the table
+function titleDiorama() {
+  const host = h('div.title3d');
+  document.body.prepend(host);
+  setTimeout(() => {
+    if (!host.isConnected) return;
+    const fs = ['bb', 'fs', 'mc'], a = fs[Math.floor(Math.random() * 3)], b = fs[(fs.indexOf(a) + 1 + Math.floor(Math.random() * 2)) % 3];
+    const s = E.newGame({ seed: (Math.random() * 2 ** 31) | 0, factions: [a, b], names: ['A', 'B'], forts: [DEFAULT_FORTS[a], DEFAULT_FORTS[b]] });
+    try { for (let k = 0; k < 7 && !s.over; k++) botTurn(s, { level: 'easy' }); } catch { /* a backdrop: whatever got played is fine */ }
+    const b3 = G.titleB3 = createBoard3D(host, { framing: 'menu' });
+    G.titleResize = () => b3.resize(window.innerWidth, window.innerHeight);
+    G.titleResize();
+    b3.sync(s, { me: 0, showTraps: false, ready: new Set(), done: new Set(), sel: null, info: () => ({ hp: '', icons: '' }) });
+    requestAnimationFrame(() => host.classList.add('on'));
+  }, 60);
 }
 
 function matchList(saved) {
@@ -247,7 +293,7 @@ async function openFromHash() {
 
 function beginGame() {
   teardown();
-  G.undo = []; G.acts = []; G.sel = null; G.pinned = -1; G.busy = false; G.speed = 1; G.confirmEnd = false; G.hover = -1;
+  G.undo = []; G.acts = []; G.sel = null; G.pinned = -1; G.busy = false; G.speed = 1; G.confirmEnd = false; G.hover = -1; G.hoverUid = null;
   G.names = {}; G.logLines = [];
   buildGame();
   layout();
@@ -275,24 +321,35 @@ function buildGame() {
     h('footer.dock', {}, h('div.controls', {}, el.leader, el.cmd, el.undo, el.end), el.hand)));
   G.b3 = createBoard3D(board, {
     onTile: (r, c) => onTile(r, c),
-    onHover: (k) => { if (k !== G.hover) { G.hover = k; if (G.b3) G.b3.setHighlights({ ...highlights(), hover: k }); } },
-    speed: () => G.speed,
+    onHover: (k) => {
+      if (k === G.hover || !G.s) return;
+      G.hover = k;
+      const u = k >= 0 ? E.unitAt(G.s, Math.floor(k / E.W), k % E.W) : null;
+      const uid = u ? u.uid : null;
+      if (uid !== G.hoverUid) { G.hoverUid = uid; if (!G.sel) renderInfo(); }
+      if (G.b3) G.b3.setHighlights({ ...highlights(), hover: k });
+    },
+    speed: () => G.speed * G.pace,
   });
 }
 
 function layout() {
   const w = G.el.wrap.clientWidth, hgt = G.el.wrap.clientHeight;
-  G.b3.resize(w, hgt);
+  // on landscape screens the King bars float over the board's edges: keep the tiles clear of them
+  const over = getComputedStyle(G.el.enemyKeep).position === 'absolute';
+  G.b3.resize(w, hgt, over ? { top: G.el.enemyKeep.offsetHeight + 12, bottom: G.el.myKeep.offsetHeight + 12 } : {});
 }
 
 const has = (list, r, c) => list.some((t) => (Array.isArray(t) ? t[0] === r && t[1] === c : t.r === r && t.c === c));
-const myTurn = () => G.s && !G.busy && !G.s.over && !G.s.awaitingJoin && G.human[G.s.active] && G.s.active === G.view && (G.mode !== 'link' || G.s.active === G.seat);
+const ownTurn = () => G.s && !G.s.over && !G.s.awaitingJoin && G.human[G.s.active] && G.s.active === G.view && (G.mode !== 'link' || G.s.active === G.seat);
+const myTurn = () => !G.busy && ownTurn(); // your turn, and nothing is animating
 const nameOf = (p) => G.s.players[p].name;
 
 // ================= rendering =================
 function render() {
   if (!G.el || !G.s) return;
   const s = G.s, me = G.view, foe = 1 - me, P = s.players[me], Q = s.players[foe];
+  const round = Math.min(E.RULES.rounds, Math.max(1, Math.ceil(s.turn / 2)));
   for (const u of s.units) G.names[u.uid] = { name: CARDS[u.card].name, owner: u.owner };
   // top bar: the opponent
   const qf = Q.faction;
@@ -300,7 +357,7 @@ function render() {
     h('div', {}, h('b', {}, Q.joined ? Q.name : 'Waiting for a friend'), h('small', {}, qf ? FACTIONS[qf].name : 'Not joined yet')));
   const turnTxt = s.over ? 'Game over' : s.awaitingJoin ? 'Waiting to join' : s.active === me ? (G.mode === 'hotseat' ? `${P.name}'s turn` : 'Your turn') : `${nameOf(s.active)}'s turn`;
   G.el.oppPills.replaceChildren(
-    h('span.pill.turn-ind', { title: `A match lasts ${E.RULES.rounds} rounds. If no King falls, the side with more of its King's health left wins.` }, turnTxt, ` · round ${Math.min(E.RULES.rounds, Math.max(1, Math.ceil(s.turn / 2)))} of ${E.RULES.rounds}`),
+    h('span.pill.turn-ind' + (!s.over && round >= E.RULES.rounds - 1 ? '.urgent' : ''), { title: `A match lasts ${E.RULES.rounds} rounds. If no King falls, the side with more of its King's health left wins.` }, turnTxt, ` · round ${round} of ${E.RULES.rounds}`),
     h('span.pill', { title: 'Cards in their hand' }, 'Hand ', h('b', {}, Q.hand.length)),
     h('span.pill', { title: 'Their deck / discard pile' }, 'Deck ', h('b', {}, Q.deck.length), ' / ', Q.discard.length),
     h('span.pill', { title: 'Their leader power charges' }, 'Power ', h('b', {}, `${Q.charge}/${E.CHARGE}`)));
@@ -323,6 +380,36 @@ function render() {
   renderDock();
   renderInfo();
   renderLog();
+  coach({ mine: myTurn(), turns: s.players[s.active].turns, played: G.acts.some((a) => a.t === 'play'), acted: G.acts.some((a) => a.t === 'move' || a.t === 'attack'), ready: ready.size > 0, threats: threat.lines.length > 0, round, mineToo: s.active === me });
+}
+
+// One-time tips for a first match, at the moment they matter. Each shows once per device; "No more tips" stops them.
+const TIPS = [
+  { id: 'cards', when: (c) => c.mine && !c.played, html: () => `<b>Play your cards.</b> Tap a card, then a glowing tile. You get <b>${E.RULES.cmd} Command</b> every turn: enough for most of your hand.` },
+  { id: 'wait', when: (c) => c.mine && c.played && c.turns < 2, html: () => 'New pieces wait a turn before they move or attack (the little <b>z</b>). Play the rest of your hand, then press <b>End turn</b>.' },
+  { id: 'units', when: (c) => c.mine && c.ready && !c.acted && c.turns >= 2, html: () => 'Tap one of your pieces: <b>blue dots</b> are where it can move, <b>red tiles</b> what it can hit. It can move, then attack.' },
+  { id: 'sentry', when: (c) => c.mine && c.threats, html: () => 'The <b>red dashed lines</b> show what their towers and archers will shoot when you end your turn.' },
+  { id: 'final', when: (c) => c.mineToo && c.round >= E.RULES.rounds - 1, html: (c) => `<b>Round ${c.round} of ${E.RULES.rounds}.</b> If no King falls by the end, the side with more of its King’s health left wins (the % on the bars).` },
+];
+const tipsSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(TIPS_KEY) || '[]')); } catch { return new Set(); } };
+const markTip = (id) => { const t = tipsSeen(); t.add(id); localStorage.setItem(TIPS_KEY, JSON.stringify([...t])); };
+function hideCoach() { if (G.coach) { G.coach.el.remove(); G.coach = null; } }
+function coach(c) {
+  if (G.coach) { // a tip is up: it goes away by itself once it no longer applies
+    if (G.coach.tip.when(c)) return;
+    hideCoach();
+  }
+  if (!G.el || G.busy || G.s.over || document.querySelector('.overlay')) return;
+  const seen = tipsSeen();
+  if (seen.has('off')) return;
+  const tip = TIPS.find((t) => !seen.has(t.id) && t.when(c));
+  if (!tip) return;
+  markTip(tip.id);
+  const el = h('div.coach', {}, h('div.txt', { html: tip.html(c) }),
+    h('div.row', {}, h('button.btn.small.primary', { onclick: () => hideCoach() }, 'Got it'),
+      h('button.btn.small', { onclick: () => { markTip('off'); hideCoach(); } }, 'No more tips')));
+  G.coach = { el, tip };
+  G.el.wrap.append(el);
 }
 
 // What you lose with, shown above and below the board: the King's health, or the Hivemind's Synapses
@@ -379,7 +466,7 @@ function highlights() {
   const s = G.s, out = { target: new Set(), move: new Set(), blink: new Set(), lane: new Set(), range: new Set(), dock: new Set(), colorKey: 'gold' };
   const add = (set, list) => { for (const t of list) { const [r, c] = Array.isArray(t) ? t : [t.r, t.c]; if (r != null) set.add(r * E.W + c); } };
   const sel = G.sel;
-  if (!sel) return out;
+  if (!sel) { const hu = G.hoverUid != null && E.unitById(s, G.hoverUid); if (hu) add(out.range, E.rangeTiles(s, hu)); return out; }
   const mine = myTurn();
   if (sel.kind === 'card' && mine) {
     const id = s.players[s.active].hand[sel.i], t = E.playTargets(s, sel.i);
@@ -406,13 +493,13 @@ function highlights() {
 }
 
 function renderDock() {
-  const s = G.s, me = G.view, P = s.players[me], mine = myTurn();
+  const s = G.s, me = G.view, P = s.players[me], mine = myTurn(), own = ownTurn();
   const f = P.faction;
   const L0 = f ? FACTIONS[f].leader : null;
   G.el.leader.className = 'leaderbtn' + (mine && E.leaderUsable(s) ? ' ready' : '') + (G.sel?.kind === 'leader' ? ' sel' : '');
   G.el.leader.replaceChildren(f ? h('img', { src: leaderUrl(f) }) : '', h('div', {}, h('div.pips', {}, [0, 1, 2].map((i) => h('i' + (i < P.charge ? '.on' : '')))), h('small', {}, L0 ? L0.power : '')));
   G.el.leader.disabled = !mine;
-  G.el.cmd.replaceChildren(h('b', {}, mine ? P.cmd : '–'), h('small', {}, 'Command'));
+  G.el.cmd.replaceChildren(h('b', {}, own ? P.cmd : '–'), h('small', {}, 'Command'));
   G.el.undo.disabled = !mine || !G.undo.length;
   G.el.end.disabled = !mine;
   G.el.end.className = 'btn endturn' + (G.confirmEnd ? ' confirm' : ' primary');
@@ -421,7 +508,7 @@ function renderDock() {
   const hand = G.el.hand;
   hand.className = 'hand';
   if (s.over) { hand.replaceChildren(h('button.btn', { onclick: showResult }, 'See the result')); return; }
-  if (!mine || s.awaitingJoin) {
+  if (!own || s.awaitingJoin) {
     hand.classList.add('waiting');
     const who = s.awaitingJoin ? 'your friend to join' : nameOf(s.active);
     const kids = [h('span', {}, G.busy ? `${nameOf(s.active)} is playing…` : `Waiting for ${who}`)];
@@ -429,6 +516,7 @@ function renderDock() {
     hand.replaceChildren(...kids);
     return;
   }
+  if (!mine) hand.classList.add('busy');
   hand.replaceChildren(...P.hand.map((id, i) => {
     const cost = E.costOf(s, me, id);
     const el = cardEl(id, { cost, cls: (G.sel?.kind === 'card' && G.sel.i === i ? 'sel ' : '') + (E.canPlay(s, i) ? '' : 'cant') });
@@ -440,7 +528,8 @@ function renderDock() {
 }
 
 function infoContent() {
-  const s = G.s, sel = G.sel, mine = myTurn(), me = G.view;
+  const s = G.s, mine = myTurn(), me = G.view;
+  const sel = G.sel || (G.hoverUid != null && E.unitById(s, G.hoverUid) ? { kind: 'inspect', uid: G.hoverUid } : null);
   const hint = (html) => h('div.hint', { html });
   if (sel?.kind === 'card' || sel?.kind === 'card2') {
     const id = s.players[s.active].hand[sel.i];
@@ -487,7 +576,8 @@ function infoContent() {
   const Q = s.players[1 - s.active];
   const goal = Q.faction === 'fs' ? 'destroy all their <b>Synapses</b>' : `kill their King, <b>${Q.faction === 'mc' ? 'the Colossus Core' : 'Kyros'}</b>`;
   const txt = `You have <b>${P.cmd} Command</b>. Play cards from your hand, then move and attack with your units. To win, ${goal}.`;
-  return { kids: [hint(txt), hint('Red dashed lines show what their Sentries will hit when you end your turn.')], short: `<b>${P.cmd} Command.</b> Play cards, then move and attack. Win: ${goal}.` };
+  const keys = matchMedia('(pointer: fine)').matches ? hint('<span class="keys"><kbd>1</kbd>–<kbd>5</kbd> cards · <kbd>Esc</kbd> cancel · <kbd>Z</kbd> undo · <kbd>L</kbd> leader · <kbd>Space</kbd> end turn</span>') : null;
+  return { kids: [hint(txt), hint('Red dashed lines show what their Sentries will hit when you end your turn.'), keys], short: `<b>${P.cmd} Command.</b> Play cards, then move and attack. Win: ${goal}.` };
 }
 
 function renderInfo() {
@@ -499,7 +589,7 @@ function renderInfo() {
 function openInfoModal() {
   const c = infoContent();
   if (!c || !c.img) return;
-  const ov = overlay(h('div.dialog', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' } }, ...c.kids.filter(Boolean), h('button.btn', { onclick: () => ov.remove() }, 'Close')));
+  const ov = overlay(h('div.dialog', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' } }, ...c.kids.filter(Boolean), h('button.btn', { onclick: () => ov.remove() }, 'Close')), true);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
   // buttons inside the modal (Play / Use) should close it after acting
   ov.querySelectorAll('.btn.primary').forEach((b) => b.addEventListener('click', () => ov.remove()));
@@ -647,7 +737,8 @@ async function handoff() {
   });
   G.view = s.active; G.b3.clearUnits();
   render();
-  banner('Your turn');
+  const last = P.turns === E.RULES.rounds;
+  banner(last ? 'Final round' : 'Your turn', last ? 'Your last turn: if no King falls, more health left wins' : '');
 }
 
 async function finish() {
@@ -672,9 +763,10 @@ async function animate(events, { replay }) {
     switch (e.e) {
       case 'turn': {
         const local = G.human[e.p] && (G.mode !== 'link' || e.p === G.seat) && (G.mode !== 'hotseat' || e.p === G.view);
-        log('t', `${s.players[e.p].name}: turn ${e.n}`);
-        if (local) { banner('Your turn'); sfx('turn'); await wait(450); }
-        else if (G.mode !== 'hotseat') { banner(`${s.players[e.p].name}'s turn`); sfx('turn'); await wait(600); }
+        const last = e.n === E.RULES.rounds;
+        log('t', `${s.players[e.p].name}: turn ${e.n}${last ? ' (the last one)' : ''}`);
+        if (local) { banner(last ? 'Final round' : 'Your turn', last ? 'Your last turn: if no King falls, more health left wins' : ''); sfx('turn'); await wait(last ? 1100 : 450); }
+        else if (G.mode !== 'hotseat') { banner(last ? 'Final round' : `${s.players[e.p].name}'s turn`, last ? `${s.players[e.p].name}'s last turn` : ''); sfx('turn'); await wait(last ? 900 : 600); }
         break;
       }
       case 'play': {
@@ -684,7 +776,7 @@ async function animate(events, { replay }) {
           const r = G.el.board.getBoundingClientRect();
           const fly = cardEl(e.card, { big: true, cls: 'playfly' });
           fly.style.left = r.left + r.width / 2 + 'px'; fly.style.top = r.top + r.height / 2 + 'px'; fly.style.position = 'fixed';
-          document.body.append(fly); setTimeout(() => fly.remove(), 1150 * Math.max(G.speed, 0.3));
+          document.body.append(fly); setTimeout(() => fly.remove(), 1150 * Math.max(G.speed * G.pace, 0.3));
           await wait(950);
         }
         break;
@@ -734,7 +826,7 @@ async function animate(events, { replay }) {
         log(sideCls(e.p), `${s.players[e.p].name}'s Colossus is complete!`);
         sfx('boom');
         const u = E.unitById(s, e.uid);
-        if (u) await B.rebuild(u);
+        if (u) await B.rebuild(u, true);
         await wait(900);
         break;
       }
@@ -771,9 +863,9 @@ async function animate(events, { replay }) {
 }
 
 // ================= overlays =================
-function overlay(child) { const ov = h('div.overlay', {}, child); document.body.append(ov); return ov; }
+function overlay(child, closable = false) { const ov = h('div.overlay' + (closable ? '.closable' : ''), {}, child); document.body.append(ov); return ov; }
 function closeOverlays() { document.querySelectorAll('.overlay, .banner, .toast, .playfly, .skip').forEach((e) => e.remove()); }
-function banner(text) { const b = h('div.banner', {}, text); document.body.append(b); setTimeout(() => b.remove(), 1350); }
+function banner(text, sub) { document.querySelectorAll('.banner').forEach((x) => x.remove()); const b = h('div.banner' + (sub ? '.long' : ''), {}, text, sub ? h('small', {}, sub) : null); document.body.append(b); setTimeout(() => b.remove(), sub ? 2200 : 1350); }
 function toast(text, kind) { document.querySelectorAll('.toast').forEach((t) => t.remove()); const t = h('div.toast', {}, text); if (kind === 'info') { t.style.background = '#1d2230'; t.style.borderColor = '#3a4152'; t.style.color = '#dfe6f3'; } document.body.append(t); setTimeout(() => t.remove(), 2300); }
 function skipButton() { const b = h('button.btn.skip', { onclick: () => { G.speed = 0.02; b.remove(); } }, 'Skip ⏩'); document.body.append(b); return b; }
 
@@ -824,7 +916,7 @@ function showResult() {
     me != null ? h('button.btn', { onclick: () => showDecks(s.players[me].faction) }, 'Your decks') : null,
     h('button.btn', { onclick: () => closeOverlays() }, 'Look at the board'),
     h('button.btn', { onclick: showTitle }, 'Main menu')));
-  overlay(h('div.dialog.result', {}, kids));
+  overlay(h('div.dialog.result', {}, kids), true);
 }
 
 // ================= the fortress =================
@@ -881,18 +973,36 @@ function showFort(faction = 'bb') {
   const b3 = G.fortB3 = createBoard3D(host, {
     framing: 'mine', groundFirst: true,
     onTile: (r, c) => { if (r >= E.H - 3) onTileClick(E.H - 1 - r, c); },
-    onHover: (k) => { hover = k; b3.setHighlights({ hover: k }); },
+    onHover: (k) => { hover = k; b3.setHighlights({ target: valid, colorKey: moving >= 0 ? 'me' : 'build', hover: k }); },
   });
+  // where the picked piece (or the King being moved) could go: every empty tile that keeps the fortress legal
+  let valid = new Set();
+  const validTiles = () => {
+    const out = new Set();
+    for (let rel = 0; rel < 3; rel++) for (let c = 0; c < E.W; c++) {
+      if (at(rel, c)) continue;
+      const next = structuredClone(fort);
+      if (moving >= 0) next.life[moving] = [rel, c]; else next.pieces.push([pick, rel, c]);
+      if (!E.fortProblem(faction, next)) out.add((E.H - 1 - rel) * E.W + c);
+    }
+    return out;
+  };
   G.fortResize = () => { const w = host.clientWidth; b3.resize(w, Math.min(460, Math.max(240, w * 0.62))); };
   const sync = () => {
     const st = asState();
     const movingUid = moving >= 0 ? st.units[moving].uid : null;
     b3.sync(st, { me: 0, showTraps: true, ready: new Set(), done: new Set(), sel: movingUid,
       info: (u) => ({ atk: u.attack.k !== 'none' ? CARDS[u.card].atk : null, hp: CARDS[u.card].hp, armor: (CARDS[u.card].kw && CARDS[u.card].kw.armor) || 0, icons: u.kw.sentry ? `<i class="ic sentry">${ICONS.sentry}</i>` : '' }) });
-    b3.setHighlights({ hover });
+    b3.setHighlights({ target: valid, colorKey: moving >= 0 ? 'me' : 'build', hover });
   };
   const draw = () => {
     const cost = E.fortCost(fort), bad = E.fortProblem(faction, fort);
+    valid = validTiles();
+    const left = FORT_BUDGET - cost, pc = CARDS[pick].fort;
+    const hintTxt = moving >= 0 ? `Tap a glowing tile to move your ${faction === 'fs' ? 'Synapse' : 'King'} there.`
+      : valid.size ? `Tap a glowing tile to build a ${CARDS[pick].name} (${pc} pt${pc > 1 ? 's' : ''}). Tap something you built to take it down. Tap your ${faction === 'fs' ? 'Synapses' : 'King'} to move ${faction === 'fs' ? 'one' : 'him'}.`
+        : pc > left ? `A ${CARDS[pick].name} costs ${pc} and you have ${left} point${left === 1 ? '' : 's'} left. Tap something you built to take it down.`
+          : `No room for a ${CARDS[pick].name}: it goes in your ${CARDS[pick].trap || CARDS[pick].terrain ? 'Wall or Front' : 'Keep or Wall'} row, and each row needs some open tiles. Take something down or pick another piece.`;
     const palette = FORT_PIECES.map((id) => {
       const d = CARDS[id];
       return h('button.fortpick' + (pick === id && moving < 0 ? '.on' : ''), { onclick: () => { pick = id; moving = -1; draw(); } },
@@ -908,7 +1018,7 @@ function showFort(faction = 'bb') {
         h('div.panel.fortview', {},
           h('h3', {}, `${FACTIONS[faction].name} fortress: ${cost}/${FORT_BUDGET} points`),
           h('div.fortmeter', {}, h('i', { style: { width: Math.min(100, cost / FORT_BUDGET * 100) + '%' } })),
-          h('p.forthint', {}, moving >= 0 ? `Tap a tile to move your ${faction === 'fs' ? 'Synapse' : 'King'}.` : `Tap a tile to build a ${CARDS[pick].name} there. Tap something you built to take it down. Tap your ${faction === 'fs' ? 'Synapses' : 'King'} to move ${faction === 'fs' ? 'one' : 'him'}.`),
+          h('p.forthint', {}, hintTxt),
           host,
           bad ? h('p', { style: { color: '#ff9b8f', fontSize: '13px' } }, bad) : h('p', { style: { color: 'var(--good)', fontSize: '13px' } }, 'Ready. Save it to use it in your next match.')),
         h('div.panel.fortpalette', {}, h('h3', {}, 'Build'), palette)),
@@ -949,7 +1059,7 @@ function showDecks(faction = 'bb') {
         if (list.length >= 20) return toast('The deck has 20 cards. Take one out first.', 'info');
         list.push(id); sfx('click'); draw();
       });
-      el.addEventListener('contextmenu', (e) => { e.preventDefault(); const ov = overlay(h('div.dialog', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' } }, cardEl(id, { big: true }), keywordList(d.kw || (d.give && d.give.kw) || (d.builtin && d.builtin.kw)), h('button.btn', { onclick: () => ov.remove() }, 'Close'))); });
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); const ov = overlay(h('div.dialog', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' } }, cardEl(id, { big: true }), keywordList(d.kw || (d.give && d.give.kw) || (d.builtin && d.builtin.kw)), h('button.btn', { onclick: () => ov.remove() }, 'Close')), true); ov.addEventListener('click', (ev) => { if (ev.target === ov) ov.remove(); }); });
       return el;
     });
     const y = window.scrollY;
@@ -984,14 +1094,16 @@ function showMenu() {
       h('button.btn', { onclick: () => { ov.remove(); showLog(); } }, 'Battle log'),
       h('button.btn', { onclick: (e) => { setMuted(!isMuted()); e.target.textContent = isMuted() ? 'Sound: off' : 'Sound: on'; } }, isMuted() ? 'Sound: off' : 'Sound: on'),
       h('button.btn', { onclick: (e) => { G.threats = !G.threats; e.target.textContent = G.threats ? 'Sentry warnings: on' : 'Sentry warnings: off'; render(); } }, G.threats ? 'Sentry warnings: on' : 'Sentry warnings: off'),
+      h('button.btn', { onclick: (e) => { G.pace = G.pace < 1 ? 1 : 0.5; localStorage.setItem(PACE_KEY, String(G.pace)); e.target.textContent = G.pace < 1 ? 'Animations: fast' : 'Animations: normal'; } }, G.pace < 1 ? 'Animations: fast' : 'Animations: normal'),
+      h('button.btn', { onclick: (e) => { const off = tipsSeen().has('off'); localStorage.setItem(TIPS_KEY, off ? '[]' : '["off"]'); e.target.textContent = off ? 'Tips: on' : 'Tips: off'; hideCoach(); } }, tipsSeen().has('off') ? 'Tips: off' : 'Tips: on'),
       G.mode === 'link' ? h('button.btn', { onclick: async () => { ov.remove(); showShare(await L.linkFor(G.rec), true); } }, 'Match link') : null,
       h('button.btn', { onclick: () => { ov.remove(); showTitle(); } }, 'Leave to the main menu'),
-      h('button.btn', { onclick: () => ov.remove() }, 'Back to the game'))));
+      h('button.btn', { onclick: () => ov.remove() }, 'Back to the game'))), true);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
 }
 
 function showLog() {
-  const ov = overlay(h('div.dialog', {}, h('h2', {}, 'Battle log'), h('div.log', { style: { maxHeight: '60vh' } }, G.logLines.slice(-150).map(([cls, txt]) => h('div', { class: cls }, txt))), h('button.btn', { style: { marginTop: '10px' }, onclick: () => ov.remove() }, 'Close')));
+  const ov = overlay(h('div.dialog', {}, h('h2', {}, 'Battle log'), h('div.log', { style: { maxHeight: '60vh' } }, G.logLines.slice(-150).map(([cls, txt]) => h('div', { class: cls }, txt))), h('button.btn', { style: { marginTop: '10px' }, onclick: () => ov.remove() }, 'Close')), true);
   const lg = ov.querySelector('.log'); lg.scrollTop = 1e9;
 }
 
@@ -1044,6 +1156,6 @@ function showRules() {
       h('tr', {}, h('td', {}, 'Lob N'), h('td', {}, 'any enemy 2 to N away, over anything')),
       h('tr', {}, h('td', {}, 'Pierce N / Zap N'), h('td', {}, 'every enemy in a line / any enemy within N')))),
     h('p', { style: { color: 'var(--muted)', fontSize: '12px' } }, 'Damage is ATK minus the target’s Armor (at least 1). No dice: the only luck is the draw.'),
-    h('button.btn.primary', { onclick: () => ov.remove() }, 'Got it')));
+    h('button.btn.primary', { onclick: () => ov.remove() }, 'Got it')), true);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
 }

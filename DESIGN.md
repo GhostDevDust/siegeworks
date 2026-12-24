@@ -117,6 +117,19 @@ they turn into little assets on the board"):** a small 3D tabletop seen from abo
   and moats of water. Your hidden traps show as spike pits and snares only on your screen.
 - Units walk, lunge, shoot arcs and bolts, flash when hit and fall over when destroyed. A small tag under each piece
   shows ATK | HP (and armor), plus status icons.
+- Polish pass (Dec 23, "go back through and polish up the game"): played cards drop onto the table with a puff of
+  dust; living pieces breathe; hits throw sparks, shots leave trails, big hits (4+ damage, explosions, Zeus, the
+  Colossus assembling) shake the camera; destroyed pieces topple, break into chips and sink. The main menu has a live
+  match turning slowly behind it.
+
+**Helping a new player:** one-time tips in the first match (play your cards, new pieces wait a turn, tap a piece for
+blue dots and red tiles, the dashed Sentry lines, the last rounds), each shown once per device; "No more tips" or the
+menu turns them off. Rounds 9 and 10 turn the round pill red, and the final round gets its own banner. On a computer,
+hovering a piece shows its card and its reach; keys: 1-9 cards, Esc cancel, Z undo, L leader, Space end turn. The
+menu has Animations: normal / fast. The fortress editor marks every tile where the picked piece can legally go.
+On landscape screens (laptops, tablets on their side) the King bars float over the board's edges and the controls
+stand beside the hand, so the board gets the height: about 290 px tall before, 450 now, in a 1366x657 window. Your
+hand stays on screen (just inactive) while your own moves animate.
 
 ## A turn
 

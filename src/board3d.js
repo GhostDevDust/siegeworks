@@ -21,7 +21,7 @@ const PAL = {
   w: { wood: 0x8b5a2b, wood2: 0x5e3b1c, iron: 0x555b63, rope: 0xc9a96e, stone: 0x9a968d, stone2: 0x77736a, red: 0xb3262e, bronze: 0xb7863a, fire: 0xff8a2a },
 };
 const SIDE = { me: 0x2f9fd8, meReady: 0x55d6ff, meDone: 0x4b6170, foe: 0xd9473d, foeDim: 0x8a3a34 };
-const HL = { attack: 0xd4473a, defense: 0x3b7fd8, special: 0x9a5bd6, workshop: 0xc38a3d, gold: 0xf0c869, foe: 0xff5c50, me: 0x58d2ff };
+const HL = { attack: 0xd4473a, defense: 0x3b7fd8, special: 0x9a5bd6, workshop: 0xc38a3d, gold: 0xf0c869, foe: 0xff5c50, me: 0x58d2ff, build: 0x22b455 };
 
 // ---------- geometry and material caches ----------
 const geoCache = new Map(), matCache = new Map();
@@ -410,8 +410,9 @@ function trapModel(id) {
 
 // ================= the board itself =================
 export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing = 'game', groundFirst = false } = {}) {
+  const phone = Math.min(screen.width, screen.height) < 600;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -430,7 +431,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
   sun.position.set(-4, 9, 3);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(phone ? 1024 : 2048, phone ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 8, bottom: -8, near: 1, far: 30 });
   sun.shadow.bias = -0.0008;
   scene.add(sun, sun.target);
@@ -470,6 +471,9 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   const bases = [new THREE.Group(), new THREE.Group()];
   world.add(bases[0], bases[1]);
   const baseFaction = [undefined, undefined];
+  let lastMoat = null, lastTraps = null;
+  let active = performance.now(); // last time anything changed; when idle the board draws less often
+  const poke = () => { active = performance.now(); };
 
   const GROUND = { bb: [0xd9d0bd, 0xc9b693], fs: [0x4a2c5e, 0x3d2550], mc: [0x5d6670, 0x525a63], none: [0x58544c, 0x4c4842], field: [0x4f7a3a, 0x476f34] };
   function paintTiles(factions) {
@@ -493,12 +497,16 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   }
   let pulse = [], actionable = new Set();
   function setHighlights(h = {}) {
+    poke();
     pulse = [];
     actionable = new Set([...(h.target || []), ...(h.move || []), ...(h.blink || []), ...(h.lane || []), ...(h.dock || [])]);
     const col = HL[h.colorKey] ?? HL.gold;
     hls.forEach((t, k) => {
       t.plane.visible = t.ring.visible = t.dot.visible = false;
-      if (h.target && h.target.has(k)) { t.plane.visible = true; t.plane.material.color.setHex(col); t.plane.material.opacity = 0.42; pulse.push(t.plane); }
+      if (h.target && h.target.has(k)) {
+        t.plane.visible = true; t.plane.material.color.setHex(col); t.plane.material.opacity = 0.42; pulse.push(t.plane);
+        if (h.colorKey === 'build') { t.ring.visible = true; t.ring.material.color.setHex(col); t.ring.material.opacity = 0.95; } // the fortress editor: a clear mark on pale ground too
+      }
       if (h.range && h.range.has(k)) { t.plane.visible = true; t.plane.material.color.setHex(HL.foe); t.plane.material.opacity = 0.16; }
       if (h.lane && h.lane.has(k)) { t.plane.visible = true; t.plane.material.color.setHex(HL.me); t.plane.material.opacity = 0.2; pulse.push(t.plane); }
       if ((h.move && h.move.has(k)) || (h.blink && h.blink.has(k))) { t.dot.visible = true; t.dot.material.color.setHex(HL.me); t.dot.material.opacity = 0.95; }
@@ -530,7 +538,9 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     const tag = document.createElement('div');
     tag.className = 'b3-tag';
     overlay.append(tag);
-    return { group, inner, base, tag, sig: sigOf(u), r: u.r, c: u.c, owner: u.owner, hover: inner.userData.hover || 0, spin: inner.userData.spin || 0 };
+    const d = CARDS[u.card];
+    return { group, inner, base, tag, sig: sigOf(u), r: u.r, c: u.c, owner: u.owner, hover: inner.userData.hover || 0, spin: inner.userData.spin || 0,
+      s0: inner.scale.clone(), y0: inner.position.y, phase: (u.uid * 1.7) % 6.28, alive: d.form === 'unit' || d.form === 'king' || d.form === 'component' };
   }
   function place(m, r, c) { m.r = r; m.c = c; m.group.position.set(tx(c), 0, tz(r)); }
   function drop(uid) { const m = models.get(uid); if (!m) return; world.remove(m.group); m.tag.remove(); models.delete(uid); }
@@ -554,14 +564,17 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
       b.rotation.y = p === 0 ? 0 : Math.PI;
       bases[p].add(b);
     }
-    moatGroup.clear();
+    const moatSig = (s.moat || []).join(',');
+    if (moatSig !== lastMoat) { lastMoat = moatSig; moatGroup.clear();
     for (const k of s.moat || []) {
       const r = Math.floor(k / W), c = k % W;
       moatGroup.add(P(BOX(0.96, 0.05, 0.96), 0x1f5f86, tx(c), -0.03, tz(r), 0, 0, 0, 1, 1, 1, 0.15, { metal: 0.3, rough: 0.15, opacity: 0.92, noShadow: true }),
         P(TOR(0.22, 0.012, Math.PI * 2, 16), 0x9fd4ff, tx(c) - 0.1, 0.0, tz(r) + 0.08, Math.PI / 2, 0, 0, 1, 1, 1, 0.4, { opacity: 0.5, noShadow: true }));
-    }
-    trapGroup.clear();
-    if (o.showTraps) for (const t of s.traps || []) if (t.owner === viewer) trapGroup.add(AT(trapModel(t.id), tx(t.c), 0, tz(t.r)));
+    } }
+    const mine = o.showTraps ? (s.traps || []).filter((t) => t.owner === viewer) : [];
+    const trapSig = mine.map((t) => `${t.id}${t.r}${t.c}`).join(',');
+    if (trapSig !== lastTraps) { lastTraps = trapSig; trapGroup.clear(); for (const t of mine) trapGroup.add(AT(trapModel(t.id), tx(t.c), 0, tz(t.r))); }
+    poke();
     const seen = new Set();
     for (const u of s.units) {
       seen.add(u.uid);
@@ -585,6 +598,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   const threatGroup = new THREE.Group(); world.add(threatGroup);
   const threatTags = [];
   function setThreats(lines = [], badges = new Map()) {
+    poke();
     threatGroup.clear();
     for (const el of threatTags) el.remove();
     threatTags.length = 0;
@@ -606,7 +620,8 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   }
 
   // ---------- camera ----------
-  let width = 300, height = 300;
+  let width = 300, height = 300, padT = 0, padB = 0; // pads: screen pixels at the top and bottom covered by HTML bars
+  const camRest = new THREE.Vector3();
   function frame() {
     const zc = framing === 'mine' ? (view === 0 ? 3.2 : -3.2) : 0;
     const dz = Math.cos(PITCH) * 20, dy = Math.sin(PITCH) * 20;
@@ -614,9 +629,11 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     camera.up.set(0, 1, 0);
     camera.lookAt(0, 0, zc);
     camera.updateMatrixWorld();
+    camRest.copy(camera.position);
     // fit what matters: the board (or your half and base) with a little of each base showing
     const pts = [], s = view === 0 ? 1 : -1;
     if (framing === 'mine') { for (const x of [-2.8, 2.8]) for (const z of [0.45 * s, 5.2 * s]) for (const y of [0, 0.9]) pts.push(new THREE.Vector3(x, y, z)); }
+    else if (framing === 'menu') { for (let k = 0; k < 16; k++) pts.push(new THREE.Vector3(Math.cos(k * 0.39) * 4.6, 0, Math.sin(k * 0.39) * 4.6), new THREE.Vector3(Math.cos(k * 0.39) * 4.2, 1.2, Math.sin(k * 0.39) * 4.2)); }
     else {
       for (const x of [-2.7, 2.7]) {
         pts.push(new THREE.Vector3(x, 0, 4.55 * s), new THREE.Vector3(x, 0.9, 3.2 * s)); // your back row, and the front of your base
@@ -627,15 +644,17 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of pts) { const v = p.clone().applyMatrix4(inv); minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); }
     let w = maxX - minX, h = maxY - minY;
-    const aspect = width / height;
+    const effH = Math.max(40, height - padT - padB); // fit the board between the pads
+    const aspect = width / effH;
     if (w / h > aspect) h = w / aspect; else w = h * aspect;
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    Object.assign(camera, { left: cx - w / 2, right: cx + w / 2, top: cy + h / 2, bottom: cy - h / 2 });
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, upp = h / effH;
+    Object.assign(camera, { left: cx - w / 2, right: cx + w / 2, top: cy + h / 2 + padT * upp, bottom: cy - h / 2 - padB * upp });
     camera.updateProjectionMatrix();
   }
   function setView(v) { if (v !== view) { view = v; frame(); } }
-  function resize(w, h) {
-    width = Math.max(50, w); height = Math.max(50, h);
+  function resize(w, h, pad = {}) {
+    poke();
+    width = Math.max(50, w); height = Math.max(50, h); padT = pad.top || 0; padB = pad.bottom || 0;
     renderer.setSize(width, height, false);
     canvas.style.width = width + 'px'; canvas.style.height = height + 'px';
     frame();
@@ -667,7 +686,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     const t = tileAt(ev);
     if (t && onTile) onTile(t[0], t[1]);
   });
-  canvas.addEventListener('pointermove', (ev) => { if (ev.pointerType !== 'mouse' || !onHover) return; const t = tileAt(ev); onHover(t ? t[0] * W + t[1] : -1); });
+  canvas.addEventListener('pointermove', (ev) => { poke(); if (ev.pointerType !== 'mouse' || !onHover) return; const t = tileAt(ev); onHover(t ? t[0] * W + t[1] : -1); });
   canvas.addEventListener('pointerleave', () => onHover && onHover(-1));
 
   // ---------- screen positions for the HTML bits (tags, numbers) ----------
@@ -679,6 +698,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   const tweens = new Set();
   const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
   function tween(ms, fn, e = ease) {
+    poke();
     const dur = ms * speed();
     if (dur < 8) { fn(1); return Promise.resolve(); }
     return new Promise((res) => tweens.add({ t0: performance.now(), dur, fn, e, res }));
@@ -699,11 +719,44 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     setTimeout(() => el.remove(), 1000);
   }
   const unitPos = (m) => m.group.position;
+  const ringFx = geo('fxring', () => new THREE.RingGeometry(0.22, 0.32, 24));
+  function dust(x, z, color = 0xcbb89a, size = 1) {
+    const m = new THREE.Mesh(ringFx, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.7, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.03, z); fx.add(m);
+    return tween(420, (t) => { m.scale.setScalar(size * (0.6 + t * 1.6)); m.material.opacity = 0.7 * (1 - t); }, (t) => 1 - (1 - t) ** 2).then(() => { fx.remove(m); m.material.dispose(); });
+  }
+  const chipG = BOX(0.05, 0.05, 0.05);
+  function sparks(x, y, z, color, n = 9, power = 1) { // little chips flying out and falling
+    const bits = [];
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(chipG, new THREE.MeshBasicMaterial({ color, transparent: true }));
+      const a = Math.random() * Math.PI * 2, sp = (0.5 + Math.random() * 1.0) * power;
+      m.userData.v = [Math.cos(a) * sp, (1.4 + Math.random() * 1.6) * power, Math.sin(a) * sp];
+      m.position.set(x, y, z); fx.add(m); bits.push(m);
+    }
+    return tween(560, (t) => {
+      const ts = t * 0.56;
+      for (const m of bits) {
+        const [vx, vy, vz] = m.userData.v;
+        m.position.set(x + vx * ts, Math.max(0.02, y + vy * ts - 4.9 * ts * ts), z + vz * ts);
+        m.rotation.set(ts * 9, ts * 7, 0);
+        m.material.opacity = 1 - t * t;
+      }
+    }, (t) => t).then(() => { for (const m of bits) { fx.remove(m); m.material.dispose(); } });
+  }
+  let shakeAmt = 0;
+  function shake(amount = 0.08, ms = 280) {
+    if (speed() < 0.2) return;
+    shakeAmt = Math.max(shakeAmt, amount);
+    tween(ms, (t) => { shakeAmt = amount * (1 - t); }, (t) => t).then(() => { shakeAmt = 0; });
+  }
 
   // ---------- render loop ----------
-  let last = performance.now(), alive = true;
+  let last = performance.now(), alive = true, skip = 0;
   function loop(now) {
     if (!alive) return;
+    requestAnimationFrame(loop);
+    if (!tweens.size && now - active > 1500 && (skip++ % (framing === 'menu' ? 2 : 3))) return; // idle: 20 frames a second (the menu backdrop 30)
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     for (const t of [...tweens]) {
       const k = Math.min(1, (now - t.t0) / t.dur);
@@ -712,11 +765,15 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     }
     const time = now / 1000;
     for (const m of models.values()) {
-      if (m.hover) m.inner.position.y = 0.07 + m.hover + Math.sin(time * 2.4 + m.c) * 0.04;
+      if (m.hover && !m.animY) m.inner.position.y = m.y0 + Math.sin(time * 2.4 + m.c) * 0.04;
       if (m.spin) m.inner.rotation.y += m.spin * dt;
+      if (m.alive && !m.animS) m.inner.scale.y = m.s0.y * (1 + Math.sin(time * 2.2 + m.phase) * 0.018); // breathing
     }
     for (const p of pulse) p.material.opacity = (p.geometry === ringG ? 0.6 : 0.3) + Math.sin(time * 5) * 0.15;
     if (selRing.visible) selRing.scale.setScalar(1 + Math.sin(time * 5) * 0.05);
+    if (framing === 'menu') world.rotation.y = time * 0.07;
+    camera.position.copy(camRest);
+    if (shakeAmt > 0) camera.position.add(new THREE.Vector3((Math.random() - 0.5) * shakeAmt, (Math.random() - 0.5) * shakeAmt, (Math.random() - 0.5) * shakeAmt));
     renderer.render(scene, camera);
     // HTML tags follow their units
     const dz = toward() * 0.5;
@@ -732,7 +789,6 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
       const [sx, sy] = screenOf(p.x, 0.95, p.z);
       el.style.transform = `translate(${sx}px, ${sy}px)`;
     }
-    requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
 
@@ -741,13 +797,15 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     sync, setHighlights, setThreats, setView, resize,
     unitAt: (r, c) => { for (const [uid, m] of models) if (m.r === r && m.c === c) return uid; return null; },
     screenOfTile: (r, c) => screenOf(tx(c), 0.02, tz(r)),
-    async spawn(u) {
+    async spawn(u) { // the piece drops onto the table, lands with a puff and a little squash
       let m = models.get(u.uid);
       if (!m) { m = build(u); models.set(u.uid, m); place(m, u.r, u.c); m.base.material = MAT(u.owner === viewer ? SIDE.me : SIDE.foe, 0.15); }
-      m.inner.scale.setScalar(0.01);
-      flashAt(tx(u.c), tz(u.r), 0xd8c9a8, 0.9, 0.05);
-      await tween(320, (t) => m.inner.scale.setScalar(Math.max(0.01, 1 + Math.sin(t * Math.PI) * 0.25 * (1 - t) - (1 - t))), (t) => t);
-      m.inner.scale.setScalar(1);
+      m.animY = m.animS = true;
+      const x = tx(u.c), z = tz(u.r);
+      await tween(300, (t) => { m.inner.position.y = m.y0 + 1.7 * (1 - t) * (1 - t); }, (t) => t * t);
+      dust(x, z); sparks(x, 0.1, z, 0xcbb89a, 6, 0.5);
+      await tween(170, (t) => { const k = Math.sin(t * Math.PI); m.inner.scale.set(m.s0.x * (1 + k * 0.12), m.s0.y * (1 - k * 0.18), m.s0.z * (1 + k * 0.12)); });
+      m.inner.position.y = m.y0; m.inner.scale.copy(m.s0); m.animY = m.animS = false;
     },
     async move(uid, to, how) {
       const m = models.get(uid); if (!m) return;
@@ -755,7 +813,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
       const a = m.group.position.clone(), b = new THREE.Vector3(tx(to[1]), 0, tz(to[0]));
       const hop = how === 'blink' ? 0 : Math.min(0.5, a.distanceTo(b) * 0.18);
       if (how === 'blink') { flashAt(a.x, a.z, 0xa77bff, 0.8); m.group.position.copy(b); await flashAt(b.x, b.z, 0xa77bff, 0.8); }
-      else await tween(330, (t) => { m.group.position.lerpVectors(a, b, t); m.group.position.y = Math.sin(t * Math.PI) * hop; });
+      else { await tween(330, (t) => { m.group.position.lerpVectors(a, b, t); m.group.position.y = Math.sin(t * Math.PI) * hop; }); dust(b.x, b.z, 0xcbb89a, 0.6); }
       m.group.position.y = 0; m.r = to[0]; m.c = to[1]; m.busy = false;
     },
     async attack(uid, to, k, how) {
@@ -765,7 +823,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
         m.busy = true;
         const mid = a.clone().lerp(b, 0.42);
         await tween(130, (t) => m.group.position.lerpVectors(a, mid, t));
-        flashAt(b.x, b.z, 0xffffff, 0.45);
+        flashAt(b.x, b.z, 0xffffff, 0.45); sparks(b.x, 0.4, b.z, 0xfff1c4, 8, 0.8);
         await tween(150, (t) => m.group.position.lerpVectors(mid, a, t));
         m.busy = false;
         return;
@@ -779,18 +837,24 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
         fx.remove(line);
         return;
       }
-      const shot = new THREE.Mesh(SPH(0.06, 8), new THREE.MeshBasicMaterial({ color: how === 'sentry' ? 0xff7a5c : k === 'pierce' ? 0xff9a2a : 0xffe08a }));
+      const col = how === 'sentry' ? 0xff7a5c : k === 'pierce' ? 0xff9a2a : 0xffe08a;
+      const shot = new THREE.Mesh(SPH(0.065, 8), new THREE.MeshBasicMaterial({ color: col }));
+      const trail = [0, 1, 2, 3].map((i) => { const t = new THREE.Mesh(SPH(0.05 - i * 0.008, 6), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55 - i * 0.12 })); fx.add(t); return t; });
       fx.add(shot);
+      flashAt(a.x, a.z, col, 0.28, 0.5); // muzzle flash
       const arc = k === 'lob' ? 1.1 : 0.15;
-      await tween(k === 'lob' ? 420 : 260, (t) => { shot.position.lerpVectors(a, b, t); shot.position.y = 0.45 + Math.sin(t * Math.PI) * arc; }, (t) => t);
-      fx.remove(shot);
-      flashAt(b.x, b.z, 0xffb35c, 0.45);
+      const at = (t) => { const p = a.clone().lerp(b, t); p.y = 0.45 + Math.sin(t * Math.PI) * arc; return p; };
+      await tween(k === 'lob' ? 420 : 260, (t) => { shot.position.copy(at(t)); trail.forEach((m, i) => m.position.copy(at(Math.max(0, t - (i + 1) * 0.05)))); }, (t) => t);
+      fx.remove(shot); for (const m of trail) { fx.remove(m); m.material.dispose(); }
+      flashAt(b.x, b.z, 0xffb35c, 0.45); sparks(b.x, 0.4, b.z, 0xffc070, 7, 0.7);
+      if (k === 'lob') dust(b.x, b.z, 0x9a8a70, 0.8);
     },
     async damage(uid, n) {
       const m = models.get(uid); if (!m) return;
       const p = m.group.position;
       floatText(p.x, 0.9, p.z, `−${n}`, 'dmg');
       flashAt(p.x, p.z, 0xff3b30, 0.5);
+      if (n >= 4) shake(Math.min(0.16, 0.03 * n));
       const x0 = m.inner.position.x;
       await tween(180, (t) => { m.inner.position.x = x0 + Math.sin(t * Math.PI * 6) * 0.04 * (1 - t); });
       m.inner.position.x = x0;
@@ -799,28 +863,35 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     heal(uid, n) { const m = models.get(uid); if (m) floatText(m.group.position.x, 0.9, m.group.position.z, `+${n}`, 'heal'); return wait(150); },
     text(uid, text) { const m = models.get(uid); if (m) floatText(m.group.position.x, 1.05, m.group.position.z, text, 'info'); return wait(220); },
     textAt(r, c, text) { floatText(tx(c), 1.0, tz(r), text, 'info'); return wait(220); },
-    async die(uid, how) {
+    async die(uid, how) { // topples over, breaks into chips and sinks away
       const m = models.get(uid); if (!m) return;
-      m.busy = true;
+      m.busy = m.animS = m.animY = true;
       const p = m.group.position.clone();
       flashAt(p.x, p.z, how === 'abduct' ? 0x9fdcff : 0xff6b3d, 0.8);
-      await tween(320, (t) => { m.inner.scale.setScalar(Math.max(0.01, 1 - t)); m.inner.rotation.z = t * 1.2; m.group.position.y = how === 'abduct' ? t * 1.6 : -t * 0.1; });
+      if (how === 'abduct') { await tween(420, (t) => { m.group.position.y = t * 1.8; m.inner.scale.copy(m.s0).multiplyScalar(Math.max(0.01, 1 - t * 0.8)); m.inner.rotation.y += 0.25; }); drop(uid); return; }
+      sparks(p.x, 0.3, p.z, m.owner === viewer ? 0x7cc8ec : 0xe2655b, 12, 1);
+      const r0 = m.inner.rotation.x;
+      await tween(300, (t) => { m.inner.rotation.x = r0 + t * 1.45; m.inner.position.y = m.y0 + Math.sin(t * Math.PI) * 0.12; });
+      await tween(260, (t) => { m.group.position.y = -t * 0.35; m.inner.scale.copy(m.s0).multiplyScalar(Math.max(0.01, 1 - t)); m.base.scale.setScalar(1 - t); });
       drop(uid);
     },
     async dock(uid, coreUid) {
       const m = models.get(uid), core = models.get(coreUid); if (!m || !core) return;
       m.busy = true;
       const a = m.group.position.clone(), b = core.group.position.clone();
-      await tween(420, (t) => { m.group.position.lerpVectors(a, b, t); m.group.position.y = Math.sin(t * Math.PI) * 0.9; m.inner.scale.setScalar(1 - t * 0.6); });
+      m.animS = true;
+      await tween(420, (t) => { m.group.position.lerpVectors(a, b, t); m.group.position.y = Math.sin(t * Math.PI) * 0.9; m.inner.scale.copy(m.s0).multiplyScalar(1 - t * 0.6); });
       drop(uid);
-      flashAt(b.x, b.z, 0x58c8ff, 0.9);
+      flashAt(b.x, b.z, 0x58c8ff, 0.9); sparks(b.x, 0.6, b.z, 0x9fe4ff, 10, 0.8);
     },
-    async rebuild(u) { drop(u.uid); const m = build(u); models.set(u.uid, m); place(m, u.r, u.c); await flashAt(tx(u.c), tz(u.r), 0xffd76a, 1.2); },
+    async rebuild(u, big) { drop(u.uid); const m = build(u); models.set(u.uid, m); place(m, u.r, u.c); sparks(tx(u.c), 0.5, tz(u.r), 0xffd76a, big ? 22 : 8, big ? 1.4 : 0.8); if (big) { shake(0.14, 420); dust(tx(u.c), tz(u.r), 0xffd76a, 2.2); } await flashAt(tx(u.c), tz(u.r), 0xffd76a, big ? 2 : 1.2); },
     async bolt(r, c) {
       const x = tx(c), z = tz(r), pts = [];
       for (let i = 0; i <= 7; i++) pts.push(new THREE.Vector3(x + (i && i < 7 ? (Math.random() - 0.5) * 0.4 : 0), 4 - i * 0.55, z));
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xcfeaff }));
       fx.add(line);
+      shake(0.1);
+      sparks(x, 0.3, z, 0xcfeaff, 10, 1);
       await flashAt(x, z, 0xcfeaff, 1.1);
       fx.remove(line);
     },
@@ -838,10 +909,10 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
       await flashAt(tx(c), tz(r), 0xff6b3d, 0.7);
     },
     oil(r, c) { return flashAt(tx(c), tz(r), 0xff8a2a, 1.8, 0.2); },
-    explode(r, c) { return flashAt(tx(c), tz(r), 0xff7a2a, 2.4, 0.3); },
+    explode(r, c) { shake(0.16, 360); sparks(tx(c), 0.3, tz(r), 0xff9a2a, 18, 1.5); dust(tx(c), tz(r), 0x5a4a3a, 2); return flashAt(tx(c), tz(r), 0xff7a2a, 2.4, 0.3); },
     flash(uid, color = 0xa77bff) { const m = models.get(uid); return m ? flashAt(m.group.position.x, m.group.position.z, color, 0.9) : Promise.resolve(); },
     clearUnits() { for (const uid of [...models.keys()]) drop(uid); },
-    dispose() { alive = false; renderer.dispose(); canvas.remove(); overlay.remove(); },
+    dispose() { alive = false; renderer.dispose(); renderer.forceContextLoss(); canvas.remove(); overlay.remove(); },
   };
   return api;
 }
