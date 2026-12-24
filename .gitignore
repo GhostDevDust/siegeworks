@@ -2,3 +2,4 @@ node_modules/
 shots/
 art-render*.log
 art/raw/
+__pycache__/
