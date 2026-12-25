@@ -1,0 +1,11 @@
+{
+  "name": "Siegeworks",
+  "short_name": "Siegeworks",
+  "description": "A turn-by-turn siege card battler for playing friends: gods, aliens and war machines.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0e1015",
+  "theme_color": "#0e1015",
+  "icons": [{ "src": "art/cards/leader_bb.jpg", "sizes": "384x384", "type": "image/jpeg", "purpose": "any" }]
+}

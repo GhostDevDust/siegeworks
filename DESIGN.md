@@ -47,7 +47,7 @@ fortresses it decided most games.
 One powerful mech instead of many little attacks (Dustin: "power rangers zord / voltron style... the exodia type
 character"). An original design: no lions, no rangers.
 
-1. The Core starts on the board as Mech's King: a cockpit with 10 HP and a weak punch.
+1. The Core starts on the board as Mech's King: a cockpit with 8 HP and a weak punch.
 2. Four part cards, one copy each: **Strider Legs**, **Reactor Hull**, **Drill Arm**, **Cannon Arm**. Each arrives as
    a vehicle in your Wall row and fights on its own (a walker, a bunker, a drill tank, artillery).
 3. A part next to the Core can **dock** on a later turn: it flies in and bolts on.
@@ -56,7 +56,7 @@ character"). An original design: no lions, no rangers.
    - Drill Arm: +2 ATK, Sweep (hits everything next to it), Breaker
    - Cannon Arm: +2 ATK, and it can also Shoot 3
 4. **All four docked: the Colossus.** It gets its own art, +1 ATK and +2 HP, and a **Titan Beam** that hits any enemy
-   within 4, over anything. Fully built it's about 6 ATK, 21 HP, Armor 1.
+   within 4, over anything. Fully built it's about 6 ATK, 19 HP (20 going second), Armor 1.
 
 The counterplay is the point: you see the parts arrive and have a turn to shoot them down before they dock, or you
 rush the Core before it grows. Unlockable upgrades: Jump Thrusters (the Colossus flies) and Hardened Plating (+5 HP).
@@ -264,15 +264,29 @@ The bots play every faction pairing hundreds of times (`node tools/sim.mjs 16`).
   should go for the King more. If matches still feel like a grind, the fortress budget (10) and wall HP are the
   first numbers to cut.
 
+## The last rounds (Dec 24)
+
+Most matches ended at the round cap on health share (83% of 144 bot games; only 17% by killing a King). To make the
+cap a climax rather than a tally: from round 8, **siege fever** (every unit +1 ATK); from round 9, **the walls
+crumble** (each structure that isn't a King loses 2 HP at the start of its owner's turn). Numbers in `RULES`
+(`fever`, `feverAtk`, `crumble`, `crumbleDmg`). In 144 games: Kings killed 17% -> 22%, seats 45/55 -> 51/49, faction
+pairings unchanged. Stronger settings (fever from 6-7, +2, crumble 3) didn't kill Kings much more and tilted games to
+the second player. The bots still prefer grinding walls; people going for the King is what makes the difference.
+Faction pairings worth a look: Farsiders beat Bloodbath about 3:1 and Mech beats Farsiders about 3:1 (medium bots).
+
 ## Roadmap
 
 1. **Playtest** against the bot and with a friend or two; tune numbers with the simulator.
-2. **Match server** for one-link matches and turn notifications.
+2. **Match server** for one-link matches and turn notifications. *Built and live (Dec 24):* `worker/`
+   (a Cloudflare Worker with a Durable Object per match). Short `?m=` links, every turn checked with the engine, a
+   secret token per seat (others can watch, not play), no double turns, pings by Web Push. Still to do: hide the
+   seed, decks and traps (the clients replay the whole record, so they can be read).
 3. **More Besiege:** a bigger workshop grid where part placement matters, parts that break off when hit, a Colossus
    that sheds parts as it takes damage.
 4. **Leaders to choose:** two leaders per faction with different powers (Gwent-style), unlocked like cards.
 5. **Board variety:** maps with rivers, hills (+1 range) and walls already in place.
-6. **Juice:** better animations, sound, voice lines, a short tutorial match.
+6. **Juice:** better animations, sound, voice lines. *Done (Dec 24):* a training match (guided, against an easy bot
+   with no fortress), music from music-lab, a settings screen.
 
 ## Open questions
 

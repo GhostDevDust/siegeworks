@@ -2,6 +2,9 @@
 import { CARDS, FACTIONS, KEYWORDS, MOVE_NAMES, ATTACK_NAMES, TYPE_NAMES, RARITY_NAMES, COLOSSUS, artOf } from './cards.js';
 import { atkOf, hpOf, armorOf, moveOf, isDisabled, isComplete } from './engine.js';
 
+// For putting text from players (names, messages) inside an html string
+export const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
 export function h(tag, attrs = {}, ...kids) {
   const [name, ...cls] = tag.split('.');
   const el = document.createElement(name || 'div');

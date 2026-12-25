@@ -409,6 +409,11 @@ function trapModel(id) {
 }
 
 // ================= the board itself =================
+// Calm mode (Settings): no camera shake and no idle breathing, for anyone who finds the motion too much
+let CALM = localStorage.getItem('siegeworks:calm') === '1';
+export const isCalm = () => CALM;
+export function setCalm(v) { CALM = !!v; localStorage.setItem('siegeworks:calm', CALM ? '1' : '0'); }
+
 export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing = 'game', groundFirst = false } = {}) {
   const phone = Math.min(screen.width, screen.height) < 600;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
@@ -746,7 +751,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
   }
   let shakeAmt = 0;
   function shake(amount = 0.08, ms = 280) {
-    if (speed() < 0.2) return;
+    if (speed() < 0.2 || CALM) return;
     shakeAmt = Math.max(shakeAmt, amount);
     tween(ms, (t) => { shakeAmt = amount * (1 - t); }, (t) => t).then(() => { shakeAmt = 0; });
   }
@@ -767,7 +772,7 @@ export function createBoard3D(host, { onTile, onHover, speed = () => 1, framing 
     for (const m of models.values()) {
       if (m.hover && !m.animY) m.inner.position.y = m.y0 + Math.sin(time * 2.4 + m.c) * 0.04;
       if (m.spin) m.inner.rotation.y += m.spin * dt;
-      if (m.alive && !m.animS) m.inner.scale.y = m.s0.y * (1 + Math.sin(time * 2.2 + m.phase) * 0.018); // breathing
+      if (m.alive && !m.animS) m.inner.scale.y = m.s0.y * (1 + (CALM ? 0 : Math.sin(time * 2.2 + m.phase) * 0.018)); // breathing
     }
     for (const p of pulse) p.material.opacity = (p.geometry === ringG ? 0.6 : 0.3) + Math.sin(time * 5) * 0.15;
     if (selRing.visible) selRing.scale.setScalar(1 + Math.sin(time * 5) * 0.05);

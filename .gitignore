@@ -3,3 +3,8 @@ shots/
 art-render*.log
 art/raw/
 __pycache__/
+
+# match server: local secrets and wrangler state
+worker/.dev.vars
+.wrangler/
+worker/.wrangler/

@@ -342,3 +342,36 @@ kbd { display: inline-block; min-width: 1.5em; padding: 0 .35em; border: 1px sol
   .controls .endturn { grid-column: span 1; }
   .hand { --hw: min(calc((100vw - 380px) / 5), 118px, 15vh); }
 }
+
+/* settings */
+.dialog.settings { min-width: min(420px, 92vw); }
+.setrow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 2px; border-bottom: 1px solid #262b38; text-align: left; }
+.setrow span { font-size: 14px; }
+.setrow input[type=range] { width: 46%; accent-color: var(--gold); }
+.setrow .btn.small { min-width: 64px; }
+
+/* a friend's turn, in words */
+.dialog.recap { max-width: min(480px, 94vw); text-align: left; }
+.dialog.recap h2 { text-align: center; }
+.saybubble { background: #1d2230; border: 1px solid #3a4152; border-radius: 12px; padding: 10px 14px; margin: 4px 0 10px; }
+.saybubble q { font-size: 16px; font-style: italic; }
+.saybubble small { display: block; color: var(--muted); margin-top: 4px; }
+.recaplines { margin: 6px 0 10px; padding-left: 18px; line-height: 1.45; }
+.recaplines li.bad { color: #ff9b8f; }
+.recaplines li.good { color: var(--good); }
+.recaplife { display: grid; gap: 6px; margin-bottom: 12px; }
+.recaplife > div { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; background: #161a24; }
+.recaplife .mine b { color: #7fd0ff; } .recaplife .theirs b { color: #ff9b8f; }
+.dialog.recap > .btn { display: block; margin: 0 auto; }
+.saybox { margin: 4px 0 10px; }
+.saybox input { width: 100%; box-sizing: border-box; }
+.saybox .chips { margin-top: 6px; justify-content: flex-start; flex-wrap: wrap; }
+.saybox .chip { font-size: 12px; padding: 4px 10px; }
+
+/* the training match */
+.coach.training { border-color: var(--gold); }
+.coach .stepno { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+
+/* pings */
+.pingbtn { margin: 2px 0 10px; }
+.pingnote { color: var(--good); font-size: 13px; margin: 2px 0 10px; }

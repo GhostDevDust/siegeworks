@@ -5,24 +5,27 @@ import * as E from './engine.js';
 import { botTurn, deckForLevel } from './bot.js';
 import * as L from './link.js';
 import * as PF from './profile.js';
-import { h, artUrl, leaderUrl, unitArt, ICONS, cardEl, unitCardEl, leaderEl, keywordList, unitStatus } from './ui.js';
-import { sfx, unlock, isMuted, setMuted } from './sfx.js';
-import { createBoard3D } from './board3d.js';
+import { h, esc, artUrl, leaderUrl, unitArt, ICONS, cardEl, unitCardEl, leaderEl, keywordList, unitStatus } from './ui.js';
+import { sfx, unlock, isMuted, setMuted, music, volume, setVolume } from './sfx.js';
+import { createBoard3D, isCalm, setCalm } from './board3d.js';
+import { recap } from './recap.js';
+import * as N from './net.js';
 
 const app = document.getElementById('app');
-const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level', PACE_KEY = 'siegeworks:pace', TIPS_KEY = 'siegeworks:tips';
+const NAME_KEY = 'siegeworks:name', LEVEL_KEY = 'siegeworks:level', PACE_KEY = 'siegeworks:pace', TIPS_KEY = 'siegeworks:tips', THREAT_KEY = 'siegeworks:threats';
 const LEVELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const G = {
   mode: null, s: null, view: 0, seat: 0, human: [true, true], rec: null, setup: null,
   level: localStorage.getItem(LEVEL_KEY) || 'medium', matchKey: null, profile: PF.loadProfile(),
   undo: [], acts: [], sel: null, pinned: -1, busy: false, speed: 1, confirmEnd: false,
-  el: null, tok: new Map(), names: {}, logLines: [], threats: true,
+  el: null, tok: new Map(), names: {}, logLines: [], threats: localStorage.getItem(THREAT_KEY) !== '0',
   pace: Number(localStorage.getItem(PACE_KEY)) || 1, // 1 = normal animations, 0.5 = fast
   hover: -1, hoverUid: null, coach: null, titleB3: null,
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms * G.speed * G.pace));
 
 window.addEventListener('pointerdown', unlock);
+window.addEventListener('keydown', unlock);
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#m=') && !G.busy) openFromHash(); });
 window.addEventListener('resize', () => { if (G.el) { layout(); render(); } if (G.fortResize) G.fortResize(); if (G.titleResize) G.titleResize(); });
 // Keys on a computer: 1-9 pick a card, Esc cancels (or closes a dialog), Z undoes, Space or Enter ends the turn, L the leader power
@@ -64,7 +67,6 @@ window.__sw = {
   plan: () => botTurn(E.clone(G.s), { level: 'medium' }),
 };
 
-if (location.hash.startsWith('#m=')) openFromHash(); else showTitle();
 
 // ================= menus =================
 function teardown() { // leave the game screen: stop the 3D board
@@ -79,23 +81,28 @@ function teardown() { // leave the game screen: stop the 3D board
 function showTitle() {
   teardown();
   G.mode = null;
+  music('walls');
   closeOverlays();
-  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (location.hash || /[?&]m=/.test(location.search)) history.replaceState(null, '', location.pathname); // (the menu, not a match)
   const saved = Object.values(L.savedMatches()).sort((a, b) => b.updated - a.updated);
   app.replaceChildren(h('div.screen', {},
     h('div.menu-art', {}, ['bb', 'fs', 'mc'].map((f) => h('img', { src: leaderUrl(f), alt: FACTIONS[f].name }))),
     h('h1.logo', {}, 'SIEGEWORKS'),
     h('p.tagline', {}, 'Gods, aliens and war machines. One turn at a time.'),
     h('div.menu-buttons', {},
+      localButton(),
       h('button.btn.primary', { onclick: () => showSetup('link') }, 'Play a friend', h('small', {}, 'Take your turn, send a link, they send one back')),
       h('button.btn', { onclick: () => showSetup('bot') }, 'Play the bot', h('small', {}, 'Practice against the computer')),
+      h('button.btn', { onclick: startTraining }, 'Training match', h('small', {}, 'New? Learn the game step by step against an easy bot')),
       h('button.btn', { onclick: () => showSetup('hotseat') }, 'Pass and play', h('small', {}, 'Two players on one screen')),
       h('button.btn', { onclick: () => showFort() }, 'Your fortress', h('small', {}, 'Build the walls, towers and traps you start every match with')),
       h('button.btn', { onclick: () => showDecks() }, 'Your decks', h('small', {}, (() => { const c = PF.collectionCount(G.profile); return `${c.have} of ${c.max} cards collected · win cards by playing`; })())),
-      h('button.btn', { onclick: showRules }, 'How to play')),
+      h('button.btn', { onclick: showRules }, 'How to play'),
+      h('button.btn', { onclick: showSettings }, 'Settings', h('small', {}, 'Music, sound, animations'))),
     saved.length ? matchList(saved) : null,
     h('p.tagline', { style: { marginTop: '14px', fontSize: '12px' } }, 'A Ghost Dev Dust prototype')));
   titleDiorama();
+  refreshServerMatches();
 }
 
 // Behind the main menu: a match a few rounds in, turning slowly on the table
@@ -115,13 +122,29 @@ function titleDiorama() {
   }, 60);
 }
 
+function localButton() {
+  const m = localSaved();
+  if (!m) return null;
+  let sub = '';
+  try {
+    const s = E.newGame({ seed: m.setup.seed, factions: m.setup.factions, names: m.setup.names, decks: m.setup.decks, forts: m.setup.forts });
+    for (const a of m.acts) E.apply(s, a);
+    if (s.over) return null;
+    sub = `${m.setup.mode === 'bot' ? `vs the ${FACTIONS[m.setup.factions[1]].name} bot` : `${s.players[0].name} vs ${s.players[1].name}`} · round ${Math.min(E.RULES.rounds, Math.ceil(s.turn / 2))} of ${E.RULES.rounds}`;
+  } catch { return null; }
+  return h('button.btn.primary', { onclick: continueLocal }, 'Continue', h('small', {}, sub));
+}
+
 function matchList(saved) {
   const rows = saved.map((m) => {
     let status = '', yours = false, title = 'Match';
     try {
-      const s = L.rebuild(m.rec), opp = s.players[1 - m.seat];
+      const s = L.rebuild(m.rec), opp = s.players[1 - Math.max(0, m.seat)];
       title = `vs ${opp.joined ? opp.name : 'a friend'}${opp.faction ? ' (' + FACTIONS[opp.faction].name + ')' : ''}`;
-      if (s.over) status = s.winner === m.seat ? 'You won' : `${opp.name} won`;
+      if (m.seat < 0) { title = `${s.players[0].name} vs ${s.players[1].joined ? s.players[1].name : '…'}`; status = s.over ? `${s.players[s.winner].name} won` : 'Watching'; }
+      else if (m.unsent === m.rec.turns.length) { status = 'Your turn is not sent yet'; yours = true; }
+      else if (s.over) status = s.winner === m.seat ? 'You won' : `${opp.name} won`;
+      else if (s.awaitingJoin && m.seat === 1) { status = m.pending?.[0]?.t === 'join' ? 'Your turn (in progress)' : 'Your turn: pick your faction'; yours = true; }
       else if (s.awaitingJoin) status = 'Invite sent: waiting for them to join';
       else if (s.active === m.seat) { status = 'Your turn'; yours = true; }
       else status = `Waiting for ${opp.name}`;
@@ -129,7 +152,7 @@ function matchList(saved) {
     } catch { status = 'Unreadable'; }
     return h('div.match-row' + (yours ? '.yours' : ''), {},
       h('div.what', {}, h('b', {}, title), h('small', {}, status)),
-      h('button.btn.small' + (yours ? '.primary' : ''), { onclick: () => openSaved(m) }, yours ? 'Play' : 'Open'),
+      h('button.btn.small' + (yours ? '.primary' : ''), { onclick: () => openSaved(m) }, m.unsent === m.rec.turns.length ? 'Send' : yours ? 'Play' : 'Open'),
       h('button.btn.small', { title: 'Forget this match', onclick: () => { if (confirm('Forget this match on this device?')) { L.forgetMatch(m.id); showTitle(); } } }, '✕'));
   });
   return h('div.matches', {}, h('h3', {}, 'Your matches'), rows);
@@ -155,6 +178,7 @@ function factionChips(selected, onPick, withRandom) {
 
 function showSetup(mode) {
   teardown();
+  music('walls');
   const st = { a: null, b: mode === 'bot' ? 'random' : null, nameA: localStorage.getItem(NAME_KEY) || '', nameB: '' };
   const draw = () => {
     const ready = st.a && st.b;
@@ -202,8 +226,9 @@ function showSetup(mode) {
   draw();
 }
 
-function showJoin(rec) {
+function showJoin(rec, { server = false } = {}) {
   teardown();
+  music('walls');
   const st = { f: null, name: localStorage.getItem(NAME_KEY) || '' };
   const host = `${rec.n0} (${FACTIONS[rec.f0].name})`;
   const draw = () => app.replaceChildren(h('div.screen', {},
@@ -219,48 +244,53 @@ function showJoin(rec) {
       h('button.btn.primary', { disabled: !st.f, onclick: () => {
         const name = st.name.trim() || 'Player 2';
         localStorage.setItem(NAME_KEY, name);
-        startLink(rec, 1, { join: { t: 'join', faction: st.f, name, deck: PF.deckFor(G.profile, st.f), fort: PF.fortFor(G.profile, st.f) } });
+        startLink(rec, 1, { server, join: { t: 'join', faction: st.f, name, deck: PF.deckFor(G.profile, st.f), fort: PF.fortFor(G.profile, st.f) } });
       } }, st.f ? 'Join and take my turn' : 'Pick a faction'))));
   draw();
 }
 
 // ================= starting games =================
-function startLocal({ mode, factions, names, seed, decks = [null, null], forts = [null, null], level = G.level }) {
+function startLocal({ mode, factions, names, seed, decks = [null, null], forts = [null, null], level = G.level, resume = null, training = false }) {
+  G.tutorial = training ? { step: 0, did: {}, shown: -1 } : null;
   G.mode = mode; G.setup = { mode, factions, names, decks, forts, level };
   G.level = level; G.matchKey = 'b' + seed;
-  G.s = E.newGame({ seed, factions, names, decks, forts });
+  G.s = resume ? resume.s : E.newGame({ seed, factions, names, decks, forts });
   G.human = mode === 'bot' ? [true, false] : [true, true];
-  G.view = 0; G.seat = 0; G.rec = null;
+  G.view = mode === 'hotseat' ? G.s.active : 0; G.seat = 0; G.rec = null;
+  G.local = { v: 1, setup: { ...G.setup, seed }, acts: resume ? resume.acts.slice() : [], updated: Date.now() };
+  saveLocal();
   beginGame();
-  banner(mode === 'hotseat' ? `${G.s.players[0].name}'s turn` : 'Your turn');
+  banner(mode === 'hotseat' ? `${G.s.players[G.s.active].name}'s turn` : 'Your turn', resume ? 'Picking up where you left off' : '');
+  if (resume && !G.human[G.s.active]) botPlays();
 }
 
-async function startLink(rec, seat, { join } = {}) {
-  G.mode = 'link'; G.rec = rec; G.seat = seat; G.view = seat; G.human = [true, true]; G.setup = null; G.matchKey = 'l' + rec.id;
+async function startLink(rec, seat, { join, server = false } = {}) {
+  G.tutorial = null;
   const saved = L.savedMatches()[rec.id];
+  G.server = !!(server || saved?.server); // a match the match server keeps (short ?m= links), or one that travels in links
+  G.mode = 'link'; G.rec = rec; G.seat = seat; G.view = Math.max(0, seat); G.human = [true, true]; G.setup = null; G.local = null; G.lastRecap = null; G.matchKey = 'l' + rec.id;
   const seen = saved?.seen ?? 0;
   const n = rec.turns.length;
-  const replayLast = !join && n > 0 && n > seen && L.rebuild(rec).active === seat;
+  // what you'd already done this turn before you closed the tab (saved as you go), if this is still that turn
+  let pending = !join && saved?.pendingAt === n && Array.isArray(saved.pending) ? saved.pending.slice() : [];
+  if (!join && pending[0]?.t === 'join') join = pending.shift();
+  if (!join && seat === 1 && L.rebuild(rec).awaitingJoin) return showJoin(rec); // you opened the invite but never picked a faction
+  const replayLast = n > 0 && n > seen && L.rebuild(rec).active === seat; // (a joiner sees the host's opening turn too)
   G.s = L.rebuild(rec, replayLast ? n - 1 : n);
   beginGame();
-  history.replaceState(null, '', location.pathname + location.search + '#m=' + (await L.encode(rec)));
-  if (join) {
-    E.apply(G.s, join);
-    G.acts = [join];
-    L.saveMatch(rec, seat, { seen: n });
-    render();
-    banner('Your turn');
-    return;
-  }
-  L.saveMatch(rec, seat, { seen: n });
+  if (G.server) history.replaceState(null, '', location.pathname + '?m=' + rec.id);
+  else history.replaceState(null, '', location.pathname + location.search + '#m=' + (await L.encode(rec)));
+  L.saveMatch(rec, seat, { seen: n, ...(G.server ? { server: true } : {}) });
+  if (seat < 0) banner('Watching', `${rec.n0}'s match`);
   if (replayLast) {
     const opp = G.s.players[1 - seat].name || 'Your friend';
     G.busy = true; render(); // nothing to touch until their turn has played back
     banner(`${opp}'s turn`);
     await wait(900);
-    const skip = skipButton();
+    const skip = skipButton(), before = E.clone(G.s), events = [];
     for (const a of rec.turns[n - 1]) {
       const ev = E.apply(G.s, a);
+      events.push(...ev);
       if (a.t === 'join') G.names = {};
       await animate(ev, { replay: true });
       render();
@@ -268,14 +298,131 @@ async function startLink(rec, seat, { join } = {}) {
     }
     skip.remove(); G.speed = 1; G.busy = false;
     render();
+    const last = rec.turns[n - 1], msg = last.find((a) => a.t === 'end')?.msg || '';
+    G.lastRecap = recap({ before, after: G.s, events, viewer: seat, msg });
+    if (!G.s.over) showRecap(G.lastRecap); // (on top of a board that is already yours to play)
   }
+  if (join) { E.apply(G.s, join); G.acts = [join]; }
+  for (const a of pending) { try { E.apply(G.s, a); G.acts.push(a); } catch { break; } } // pick up where you left off
+  if (join || pending.length) { savePending(); render(); banner('Your turn', pending.length ? 'Picking up where you left off' : ''); }
   if (G.s.over) return showResult();
-  if (G.s.active !== seat) showShare(await L.linkFor(rec), true);
+  if (G.server && saved?.unsent === rec.turns.length && seat >= 0) return resend(); // a turn of yours the server never got
+  if (G.s.active !== seat && seat >= 0) showShare(await linkOf(), true);
 }
+const linkOf = async () => (G.server ? N.shortLink(G.rec.id) : L.linkFor(G.rec));
+
+// ---- the match server (src/net.js, worker/). Opening a short link: the server's copy, unless this device has a turn
+// the server hasn't got yet. Not your match: you can watch it.
+async function openFromServer(id) {
+  let data;
+  const saved = L.savedMatches()[id];
+  try { data = await N.getMatch(id); }
+  catch (err) {
+    if (saved && err.status !== 404) { // can't reach it: play from this device's copy; your turn goes when it's back
+      toast("Can't reach the match server: playing from this device's copy. Your turn will be sent when it's back.", 'info');
+      return startLink(saved.rec, saved.seat, { server: true });
+    }
+    showTitle(); toast(err.status === 404 ? "That match doesn't exist. Check the link." : "Couldn't reach the match server. Try again in a bit."); return;
+  }
+  let rec = data.rec;
+  if (saved && saved.rec.turns.length > rec.turns.length) rec = saved.rec;
+  let s;
+  try { s = L.rebuild(rec); } catch { showTitle(); toast("That match didn't add up."); return; }
+  let seat = saved?.seat;
+  if (seat == null) seat = data.joined ? -1 : 1;
+  const midJoin = saved?.pendingAt === rec.turns.length && saved.pending?.[0]?.t === 'join';
+  if (s.awaitingJoin && seat === 1 && !midJoin) return showJoin(rec, { server: true });
+  return startLink(rec, seat, { server: true });
+}
+// hand the turn you just played to the server: 'sent' | 'conflict' (the match moved on) | 'offline'
+async function sendServer(turn) {
+  const id = G.rec.id, saved = L.savedMatches()[id] || {}, n = G.rec.turns.length;
+  try {
+    if (n === 1 && G.seat === 0 && !saved.token) { // the host's first turn makes the match
+      const r = await N.createMatch(G.rec);
+      L.forgetMatch(id); G.rec.id = r.id; G.matchKey = 'l' + r.id; G.server = true;
+      L.saveMatch(G.rec, 0, { seen: n, server: true, token: r.token });
+    } else if (G.seat === 1 && !saved.token) { // the friend's first turn: joining
+      const r = await N.joinMatch(id, turn);
+      L.saveMatch(G.rec, 1, { token: r.token, server: true });
+    } else await N.sendTurn(id, G.seat, saved.token, n - 1, turn);
+    L.saveMatch(G.rec, G.seat, { unsent: null });
+    const t = L.savedMatches()[G.rec.id].token;
+    N.registerPush(G.rec.id, G.seat, t); // (only if pings are already on in this browser)
+    history.replaceState(null, '', location.pathname + '?m=' + G.rec.id);
+    return 'sent';
+  } catch (err) {
+    if (err.status === 409) return 'conflict';
+    if (G.server) L.saveMatch(G.rec, G.seat, { unsent: n });
+    return 'offline';
+  }
+}
+// after your turn (or the last one), on a server match or a brand-new one when there's a server
+async function deliver(turn, final = false) {
+  if (N.online() && (G.server || (G.seat === 0 && G.rec.turns.length === 1))) {
+    const r = await sendServer(turn);
+    if (r === 'sent') return showShare(N.shortLink(G.rec.id), false, final);
+    if (r === 'conflict') { toast('The match moved on without this turn. Loading it again.'); return openFromServer(G.rec.id); }
+    if (G.server) return showUnsent();
+  }
+  const url = await L.linkFor(G.rec); // no server: the whole match goes in the link
+  history.replaceState(null, '', '#' + url.split('#')[1]);
+  return showShare(url, false, final);
+}
+function showUnsent() {
+  const ov = overlay(h('div.dialog', {}, h('h2', {}, "Couldn't send your turn"),
+    h('p', {}, "The match server didn't answer. Your turn is saved on this device: try again now, or open the match from the main menu later and it goes then."),
+    h('div.row', {}, h('button.btn.primary', { onclick: () => { ov.remove(); resend(); } }, 'Try again'),
+      h('button.btn', { onclick: () => { ov.remove(); showTitle(); } }, 'Main menu'))));
+}
+async function resend() {
+  const r = await sendServer(G.rec.turns[G.rec.turns.length - 1]);
+  if (r === 'sent') { toast('Turn sent.', 'info'); return G.s.over ? showResult() : showShare(N.shortLink(G.rec.id)); }
+  if (r === 'conflict') { toast('The match moved on without this turn. Loading it again.'); return openFromServer(G.rec.id); }
+  showUnsent();
+}
+// a friend match remembers the turn you're in the middle of, so closing the tab doesn't lose it
+function savePending() { if (G.mode === 'link' && G.rec) L.saveMatch(G.rec, G.seat, { pending: G.acts, pendingAt: G.rec.turns.length }); }
 
 function openSaved(m) {
   history.replaceState(null, '', location.pathname + location.search);
+  if (m.server && N.online()) return openFromServer(m.id);
   startLink(m.rec, m.seat);
+}
+// server matches on the main menu: fetch any turns played since, then show the list again
+async function refreshServerMatches() {
+  const saved = Object.values(L.savedMatches()).filter((m) => m.server);
+  if (!saved.length || !N.online()) return;
+  let changed = false;
+  try {
+    const { matches } = await N.matchStatus(saved.map((m) => m.id));
+    for (const st of matches) {
+      const m = saved.find((x) => x.id === st.id);
+      if (!m || st.turns <= m.rec.turns.length) continue;
+      const { rec } = await N.getMatch(st.id);
+      L.saveMatch(rec, m.seat, {}); changed = true;
+    }
+  } catch { return; }
+  const list = document.querySelector('.matches');
+  if (changed && list && G.mode === null) list.replaceWith(matchList(Object.values(L.savedMatches()).sort((a, b) => b.updated - a.updated)));
+}
+
+// ---- bot and pass-and-play matches are saved as you go (one at a time), so a closed tab can be continued
+const LOCAL_KEY = 'siegeworks:local';
+const localSaved = () => { try { const m = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null'); return m && m.v === 1 ? m : null; } catch { return null; } };
+function saveLocal() {
+  if (!G.local) return;
+  if (G.s?.over) { localStorage.removeItem(LOCAL_KEY); return; }
+  try { localStorage.setItem(LOCAL_KEY, JSON.stringify(G.local)); } catch { /* storage full: not worth breaking the game */ }
+}
+function recordLocal(a) { if (G.local) { G.local.acts.push(a); G.local.updated = Date.now(); saveLocal(); } }
+function continueLocal() {
+  const m = localSaved();
+  if (!m) return showTitle();
+  let s;
+  try { s = E.newGame({ seed: m.setup.seed, factions: m.setup.factions, names: m.setup.names, decks: m.setup.decks, forts: m.setup.forts }); for (const a of m.acts) E.apply(s, a); }
+  catch { localStorage.removeItem(LOCAL_KEY); toast("That match couldn't be continued."); return showTitle(); }
+  startLocal({ ...m.setup, resume: { s, acts: m.acts } });
 }
 
 async function openFromHash() {
@@ -287,12 +434,14 @@ async function openFromHash() {
   try { s = L.rebuild(rec); } catch { showTitle(); toast("That match link didn't add up. Ask for a fresh one."); return; }
   let seat = saved?.seat;
   if (seat == null) seat = s.awaitingJoin ? 1 : s.active;
-  if (s.awaitingJoin && seat === 1) return showJoin(rec);
+  const midJoin = saved?.pendingAt === rec.turns.length && saved.pending?.[0]?.t === 'join'; // they'd picked a faction and started
+  if (s.awaitingJoin && seat === 1 && !midJoin) return showJoin(rec);
   startLink(rec, seat);
 }
 
 function beginGame() {
   teardown();
+  music('clock');
   G.undo = []; G.acts = []; G.sel = null; G.pinned = -1; G.busy = false; G.speed = 1; G.confirmEnd = false; G.hover = -1; G.hoverUid = null;
   G.names = {}; G.logLines = [];
   buildGame();
@@ -391,10 +540,48 @@ const TIPS = [
   { id: 'sentry', when: (c) => c.mine && c.threats, html: () => 'The <b>red dashed lines</b> show what their towers and archers will shoot when you end your turn.' },
   { id: 'final', when: (c) => c.mineToo && c.round >= E.RULES.rounds - 1, html: (c) => `<b>Round ${c.round} of ${E.RULES.rounds}.</b> If no King falls by the end, the side with more of its King’s health left wins (the % on the bars).` },
 ];
+// ---- the training match: a short guided match against the easy bot. Each step waits until you've done it.
+// You play Bloodbath (Kyros fights in the open); the bot plays Mech with only its Core, no fortress, so it can be won.
+const TRAINING = [
+  { html: () => '<b>Your first siege.</b> Your King, <b>Kyros</b>, is on the bar below the board. Their King is the <b>Colossus Core</b> (the bar at the top). Kill it to win.', next: true },
+  { html: () => `<b>Play a card:</b> tap a card in your hand, then a glowing tile. You have <b>${E.RULES.cmd} Command</b> a turn.`, done: (t) => t.did.play >= 1 },
+  { html: () => 'Play the rest of your hand if you like. New pieces wait a turn before they act (the little <b>z</b>). Then press <b>End turn</b> (or Space).', done: (t) => t.did.end >= 1 },
+  { html: () => '<b>Their turn.</b> Watch what the bot does. Their pieces are red, yours blue.', done: (t, c) => c.mine && t.did.end >= 1 },
+  { html: () => '<b>Move a piece:</b> tap one of yours. <b>Blue dots</b> are where it can go. Move it toward their Core.', done: (t) => t.did.move >= 1, skip: true },
+  { html: () => '<b>Attack:</b> tap a piece with an enemy in reach, then the <b>red tile</b>. Damage is ATK minus Armor, no dice.', done: (t) => t.did.attack >= 1, skip: true },
+  { html: () => 'The <b>red dashed lines</b> are what their towers and archers will shoot when you end your turn. Step out of them, or take the hit.', next: true },
+  { html: () => `Your <b>leader power</b> charges a pip a turn (bottom left). At 3, tap it (or press L): <b>${FACTIONS.bb.leader.power}</b>, ${FACTIONS.bb.leader.text.toLowerCase()}`, done: (t) => t.did.leader >= 1, skip: true },
+  { html: () => '<b>Pin a card</b> (the bookmark on its corner) to keep it for next turn. The rest of your hand is discarded when you end your turn.', done: () => G.pinned >= 0, skip: true },
+  { html: () => `That's the game. Kill their Core, or have more of your King's health left when the ${E.RULES.rounds} rounds are up. Finish this match, or leave any time from the menu (☰). Then build your <b>fortress</b> and your <b>deck</b> from the main menu.`, next: true, last: true },
+];
+function startTraining() {
+  startLocal({ mode: 'bot', factions: ['bb', 'mc'], names: [localStorage.getItem(NAME_KEY) || 'You', 'Training bot'], seed: 20261224,
+    decks: [null, null], forts: [DEFAULT_FORTS.bb, { life: DEFAULT_FORTS.mc.life, pieces: [] }], level: 'easy', training: true });
+}
+function trainingCoach(c) {
+  const t = G.tutorial;
+  while (TRAINING[t.step] && TRAINING[t.step].done?.(t, c)) t.step++; // (things you did ahead of time count)
+  const st = TRAINING[t.step];
+  if (!st || G.s.over) { hideCoach(); return; }
+  if (t.shown === t.step && G.coach) return;
+  hideCoach();
+  if (!G.el) return;
+  t.shown = t.step;
+  const advance = () => { t.step++; t.shown = -1; trainingCoach(c); };
+  const btns = [];
+  if (st.next) btns.push(h('button.btn.small.primary', { onclick: () => { if (st.last) { G.tutorial = null; hideCoach(); } else advance(); } }, st.last ? 'Got it' : 'Next'));
+  if (st.skip) btns.push(h('button.btn.small', { onclick: advance }, 'Skip this step'));
+  btns.push(h('button.btn.small', { onclick: () => { G.tutorial = null; hideCoach(); } }, 'End training'));
+  const el = h('div.coach.training', {}, h('div.stepno', {}, `Training ${Math.min(t.step + 1, TRAINING.length)} / ${TRAINING.length}`), h('div.txt', { html: st.html() }), h('div.row', {}, btns));
+  G.coach = { el, tip: { when: () => true } };
+  G.el.wrap.append(el);
+}
+
 const tipsSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(TIPS_KEY) || '[]')); } catch { return new Set(); } };
 const markTip = (id) => { const t = tipsSeen(); t.add(id); localStorage.setItem(TIPS_KEY, JSON.stringify([...t])); };
 function hideCoach() { if (G.coach) { G.coach.el.remove(); G.coach = null; } }
 function coach(c) {
+  if (G.tutorial) return trainingCoach(c);
   if (G.coach) { // a tip is up: it goes away by itself once it no longer applies
     if (G.coach.tip.when(c)) return;
     hideCoach();
@@ -512,7 +699,7 @@ function renderDock() {
     hand.classList.add('waiting');
     const who = s.awaitingJoin ? 'your friend to join' : nameOf(s.active);
     const kids = [h('span', {}, G.busy ? `${nameOf(s.active)} is playing…` : `Waiting for ${who}`)];
-    if (G.mode === 'link' && !G.busy) kids.push(h('button.btn.small', { style: { marginLeft: '10px' }, onclick: async () => showShare(await L.linkFor(G.rec), true) }, 'Send the link again'));
+    if (G.mode === 'link' && !G.busy && G.seat >= 0) kids.push(h('button.btn.small', { style: { marginLeft: '10px' }, onclick: async () => showShare(await linkOf(), true) }, G.server ? 'The match link' : 'Send the link again'));
     hand.replaceChildren(...kids);
     return;
   }
@@ -567,7 +754,7 @@ function infoContent() {
       if (E.canDock(s, u)) can.push('<b>your Core</b> (cyan) to dock this part onto the Colossus');
       if (can.length) kids.push(hint(can.join(', ').replace(/^./, (x) => x.toUpperCase()) + '.'));
     }
-    const owner = u.owner === me ? 'Your' : `${s.players[u.owner].name}'s`;
+    const owner = u.owner === me ? 'Your' : `${esc(s.players[u.owner].name)}'s`;
     return { kids, short: `${owner} <b>${CARDS[u.card].name}</b>: ${st || ''}`, img: artUrl(u.card) };
   }
   if (s.over) return { kids: [hint('The siege is over.')], short: 'The siege is over.' };
@@ -576,7 +763,7 @@ function infoContent() {
   const Q = s.players[1 - s.active];
   const goal = Q.faction === 'fs' ? 'destroy all their <b>Synapses</b>' : `kill their King, <b>${Q.faction === 'mc' ? 'the Colossus Core' : 'Kyros'}</b>`;
   const txt = `You have <b>${P.cmd} Command</b>. Play cards from your hand, then move and attack with your units. To win, ${goal}.`;
-  const keys = matchMedia('(pointer: fine)').matches ? hint('<span class="keys"><kbd>1</kbd>–<kbd>5</kbd> cards · <kbd>Esc</kbd> cancel · <kbd>Z</kbd> undo · <kbd>L</kbd> leader · <kbd>Space</kbd> end turn</span>') : null;
+  const keys = matchMedia('(pointer: fine)').matches ? hint('<span class="keys"><kbd>1</kbd>–<kbd>9</kbd> cards · <kbd>Esc</kbd> cancel · <kbd>Z</kbd> undo · <kbd>L</kbd> leader · <kbd>Space</kbd> end turn</span>') : null;
   return { kids: [hint(txt), hint('Red dashed lines show what their Sentries will hit when you end your turn.'), keys], short: `<b>${P.cmd} Command.</b> Play cards, then move and attack. Win: ${goal}.` };
 }
 
@@ -661,6 +848,8 @@ function undo() {
   if (!myTurn() || !G.undo.length) return;
   const u = G.undo.pop();
   G.s = u.s; G.pinned = u.pinned; G.acts.length = u.acts; G.sel = null; G.confirmEnd = false;
+  if (G.local && u.local != null) { G.local.acts.length = u.local; saveLocal(); }
+  savePending();
   G.logLines.push(['', '(undone)']);
   render();
 }
@@ -679,8 +868,12 @@ async function act(a, { keepSel = false } = {}) {
   const before = E.clone(G.s);
   let ev;
   try { ev = E.apply(G.s, a); } catch (err) { toast(err.message); return; }
-  if (a.t !== 'end') G.undo.push({ s: before, pinned: G.pinned, acts: G.acts.length });
+  if (a.t !== 'end') G.undo.push({ s: before, pinned: G.pinned, acts: G.acts.length, local: G.local?.acts.length });
+  if (ev.some((e) => e.e === 'trap')) { G.undo = []; toast('A hidden trap went off: no undoing past that.', 'info'); }
   G.acts.push(a);
+  recordLocal(a);
+  if (G.tutorial) G.tutorial.did[a.t] = (G.tutorial.did[a.t] || 0) + 1;
+  if (a.t !== 'end') savePending();
   if (a.t === 'play') { if (G.pinned === a.i) G.pinned = -1; else if (G.pinned > a.i) G.pinned--; }
   G.sel = keepSel && a.u != null && E.unitById(G.s, a.u) ? { kind: 'unit', uid: a.u } : null;
   G.confirmEnd = false;
@@ -698,11 +891,10 @@ async function afterEnd() {
   if (G.mode === 'bot') return botPlays();
   if (G.mode === 'hotseat') return handoff();
   if (G.mode === 'link') {
-    G.rec.turns.push(G.acts); G.acts = [];
-    L.saveMatch(G.rec, G.seat, { seen: G.rec.turns.length });
-    const url = await L.linkFor(G.rec);
-    history.replaceState(null, '', '#' + url.split('#')[1]);
-    showShare(url);
+    const turn = G.acts;
+    G.rec.turns.push(turn); G.acts = [];
+    L.saveMatch(G.rec, G.seat, { seen: G.rec.turns.length, pending: null, pendingAt: null });
+    await deliver(turn);
   }
 }
 
@@ -715,6 +907,7 @@ async function botPlays() {
     const acts = botTurn(E.clone(s), { level: G.level });
     for (const a of acts) {
       const ev = E.apply(s, a);
+      recordLocal(a);
       await animate(ev, { replay: true });
       render();
       if (s.over) break;
@@ -743,12 +936,11 @@ async function handoff() {
 
 async function finish() {
   if (G.mode === 'link' && G.acts.length) {
-    G.rec.turns.push(G.acts); G.acts = [];
-    L.saveMatch(G.rec, G.seat, { seen: G.rec.turns.length });
-    const url = await L.linkFor(G.rec);
-    history.replaceState(null, '', '#' + url.split('#')[1]);
+    const turn = G.acts;
+    G.rec.turns.push(turn); G.acts = [];
+    L.saveMatch(G.rec, G.seat, { seen: G.rec.turns.length, pending: null, pendingAt: null });
     await wait(900);
-    return showShare(url, false, true);
+    return deliver(turn, true);
   }
   await wait(700);
   showResult();
@@ -771,7 +963,7 @@ async function animate(events, { replay }) {
       }
       case 'play': {
         const d = CARDS[e.card];
-        log(sideCls(e.p), `${s.players[e.p].name} plays ${d.name}`);
+        log(sideCls(e.p), G.mode !== 'hotseat' && e.p === G.view ? `You play ${d.name}` : `${s.players[e.p].name} plays ${d.name}`);
         if (replay) { // show the card they played, then it lands on the board
           const r = G.el.board.getBoundingClientRect();
           const fly = cardEl(e.card, { big: true, cls: 'playfly' });
@@ -807,6 +999,7 @@ async function animate(events, { replay }) {
         if (e.how === 'poison') log('', `${N(e.uid)} takes 1 poison`);
         else if (e.how === 'explosion') log('', `${N(e.uid)} is caught in the blast`);
         else if (e.how === 'trap') log('', `${N(e.uid)} takes ${e.n} from the trap`);
+        else if (e.how === 'crumble') log('', `${N(e.uid)} crumbles (${e.n})`);
         sfx('hit');
         B.hp(e.uid, Math.max(0, e.hp));
         await B.damage(e.uid, e.n);
@@ -869,17 +1062,67 @@ function banner(text, sub) { document.querySelectorAll('.banner').forEach((x) =>
 function toast(text, kind) { document.querySelectorAll('.toast').forEach((t) => t.remove()); const t = h('div.toast', {}, text); if (kind === 'info') { t.style.background = '#1d2230'; t.style.borderColor = '#3a4152'; t.style.color = '#dfe6f3'; } document.body.append(t); setTimeout(() => t.remove(), 2300); }
 function skipButton() { const b = h('button.btn.skip', { onclick: () => { G.speed = 0.02; b.remove(); } }, 'Skip ⏩'); document.body.append(b); return b; }
 
+// What they did while you were away (a friend's turn, after it plays back): their message, what changed, the Kings
+function showRecap(r) {
+  return new Promise((done) => {
+    const close = () => { ov.remove(); done(); };
+    const ov = overlay(h('div.dialog.recap', {},
+      h('h2', {}, `${r.who}'s turn`),
+      r.msg ? h('div.saybubble', {}, h('q', {}, r.msg), h('small', {}, `— ${r.who}`)) : null,
+      h('ul.recaplines', {}, r.lines.map((l) => h('li' + (l.cls ? '.' + l.cls : ''), {}, l.text))),
+      h('div.recaplife', {}, r.life.map((x) => h('div' + (x.mine ? '.mine' : '.theirs'), {}, h('span', {}, x.label),
+        h('b', {}, x.from === x.to ? `${x.to} HP` : `${x.from} → ${x.to} HP`)))),
+      h('button.btn.primary', { onclick: close }, 'Your turn')), true);
+    ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    new MutationObserver((_, mo) => { if (!ov.isConnected) { mo.disconnect(); done(); } }).observe(document.body, { childList: true });
+  });
+}
+
+// A line to send with your turn: typed, or one of the quick ones
+const QUICK_LINES = ['Your move!', 'Good luck.', 'Well played.', 'Ouch.', 'Ha!', 'Sorry, not sorry.'];
+
 function showShare(url, again = false, final = false) {
   const s = G.s, opp = s.players[1 - G.seat];
   const first = !opp.joined;
   const title = final ? (s.winner === G.seat ? 'Victory! Send the final link' : 'Send the final link') : first ? 'Invite a friend' : `Your turn is done`;
-  const msg = final ? `Send this so ${opp.name} can watch how it ended.`
+  const msg = G.server
+    ? (final ? `${opp.name} can see how it ended from the same link.` : first ? 'Send this link to a friend. They pick a faction and take their turn; this link stays the match from then on. The first person to open it joins, so send it to one person.'
+      : again ? `The link to this match. It's ${opp.name}'s turn.` : `Your turn is in. ${opp.name} can open the same link, or the match from their main menu.`)
+    : final ? `Send this so ${opp.name} can watch how it ended.`
     : first ? 'Send this link to a friend. They pick a faction, take their turn, and send you a link back. Anyone with the link can join, so send it to one person.'
       : `Send this link to ${opp.name}. When they've played, they'll send you one back. ${again ? '' : 'Your matches are also listed on the main menu.'}`;
   const ta = h('textarea.linkbox', { readonly: true }, url);
   const copy = h('button.btn.primary', { onclick: async () => { try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied!'; } catch { ta.select(); document.execCommand('copy'); copy.textContent = 'Copied!'; } } }, 'Copy link');
   const share = navigator.share ? h('button.btn', { onclick: () => navigator.share({ title: 'Siegeworks', text: first ? 'Siege me in Siegeworks:' : 'Your turn in Siegeworks:', url }).catch(() => {}) }, 'Share…') : null;
-  const ov = overlay(h('div.dialog', {}, h('h2', {}, title), h('p', {}, msg), ta,
+  // a line to go with the turn you just played (it rides in the link, on your End turn)
+  const endAct = !again && G.rec?.turns.length ? G.rec.turns[G.rec.turns.length - 1].findLast((a) => a.t === 'end') : null;
+  let say = null;
+  if (endAct) {
+    const setMsg = async (text) => {
+      const m = E.cleanName(text, 80);
+      if (m) endAct.msg = m; else delete endAct.msg;
+      L.saveMatch(G.rec, G.seat, {});
+      input.value = m;
+      if (G.server) { // the turn is already on the server: the line goes after it
+        const sv = L.savedMatches()[G.rec.id];
+        try { await N.setMessage(G.rec.id, G.seat, sv.token, G.rec.turns.length, m); toast(m ? 'Sent with your turn.' : 'Line removed.', 'info'); }
+        catch (err) { toast(err.status === 409 ? 'Too late: they already played.' : "Couldn't send that line."); }
+        return;
+      }
+      url = await L.linkFor(G.rec); ta.value = url; copy.textContent = 'Copy link';
+      history.replaceState(null, '', '#' + url.split('#')[1]);
+    };
+    const input = h('input', { type: 'text', maxlength: 80, placeholder: 'Add a line for them (optional)', value: endAct.msg || '', onchange: (e) => setMsg(e.target.value) });
+    say = h('div.saybox', {}, input, h('div.chips', {}, QUICK_LINES.map((q) => h('button.chip', { onclick: () => setMsg(q) }, q))));
+  }
+  // pings: a server match can tell you when it's your turn (the browser asks first)
+  let ping = null;
+  if (G.server && !final && N.pushState() !== 'unsupported') {
+    const sv = L.savedMatches()[G.rec.id];
+    if (N.pushState() === 'granted') { N.registerPush(G.rec.id, G.seat, sv?.token); ping = h('p.pingnote', {}, "You'll get a ping when it's your turn."); }
+    else if (N.pushState() === 'default') ping = h('button.btn.small.pingbtn', { onclick: async (e) => { const b = e.currentTarget; b.disabled = true; const ok = await N.registerPush(G.rec.id, G.seat, sv?.token, true); b.replaceWith(h('p.pingnote', {}, ok ? "Pings on: you'll get one when it's your turn." : 'No pings (the browser said no).')); } }, '🔔 Ping me when it’s my turn');
+  }
+  const ov = overlay(h('div.dialog', {}, h('h2', {}, G.server && !first && !final && !again ? 'Turn sent' : title), h('p', {}, msg), say, ping, ta,
     h('div.row', { style: { marginTop: '12px' } }, copy, share,
       h('button.btn', { onclick: () => { ov.remove(); if (final) showResult(); } }, final ? 'See the result' : 'Look at the board'),
       h('button.btn', { onclick: () => { ov.remove(); showTitle(); } }, 'Main menu'))));
@@ -891,18 +1134,20 @@ function showResult() {
   const me = G.mode === 'hotseat' ? null : G.view;
   const won = me != null && w === me;
   const headline = me == null ? `${s.players[w].name} wins` : won ? 'Victory' : 'Defeat';
+  music(null); // (the siege is over: the drums stop for the fanfare)
   sfx(me == null || won ? 'win' : 'lose');
   const timeUp = E.lifePieces(s, 1 - w).length && E.RULES.rounds * 2 <= s.turn;
   const pct = (p) => Math.round(E.lifeShare(s, p) * 100);
   const how = loser.faction === 'fs' ? 'wiped out the Hivemind' : loser.faction === 'mc' ? 'brought down the Colossus Core' : 'killed Kyros the Red';
-  const line = timeUp
+  const line = s.conceded != null ? `${s.players[s.conceded].name} conceded in round ${Math.ceil(s.turn / 2)}.` : timeUp
     ? `${E.RULES.rounds} rounds are up. ${s.players[w].name}'s King came through with ${pct(w)}% of its health against ${pct(1 - w)}%.`
     : `${s.players[w].name}'s ${FACTIONS[s.players[w].faction].name} ${how} in round ${Math.ceil(s.turn / 2)}.`;
   const kids = [h('img', { src: leaderUrl(s.players[w].faction), style: { width: '110px', height: '110px', borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--gold)' } }),
     h('div.big', {}, headline),
     h('p', {}, line)];
   // cards won: 3 for a win, 1 for a loss (bot and friend matches)
-  if (me != null) {
+  if (me != null && s.conceded === me) kids.push(h('p', { style: { color: 'var(--muted)', fontSize: '13px' } }, 'No cards for a match you conceded.'));
+  else if (me != null) {
     const got = PF.grantRewards(G.profile, s.players[me].faction, won, G.matchKey);
     if (got && got.length) {
       kids.push(h('h3', { style: { margin: '6px 0' } }, won ? `You won ${got.length} cards` : 'You won a card'),
@@ -923,6 +1168,7 @@ function showResult() {
 // What you start every match with: your King (or Synapses) and the walls, towers and traps you built, on your three rows
 function showFort(faction = 'bb') {
   teardown();
+  music('walls');
   G.mode = null;
   closeOverlays();
   const P = G.profile;
@@ -1037,6 +1283,7 @@ function showFort(faction = 'bb') {
 // ================= decks =================
 function showDecks(faction = 'bb') {
   teardown();
+  music('walls');
   G.mode = null;
   closeOverlays();
   const P = G.profile;
@@ -1092,13 +1339,33 @@ function showMenu() {
     h('div.menu-buttons', { style: { width: '100%' } },
       h('button.btn', { onclick: () => { ov.remove(); showRules(); } }, 'How to play'),
       h('button.btn', { onclick: () => { ov.remove(); showLog(); } }, 'Battle log'),
-      h('button.btn', { onclick: (e) => { setMuted(!isMuted()); e.target.textContent = isMuted() ? 'Sound: off' : 'Sound: on'; } }, isMuted() ? 'Sound: off' : 'Sound: on'),
-      h('button.btn', { onclick: (e) => { G.threats = !G.threats; e.target.textContent = G.threats ? 'Sentry warnings: on' : 'Sentry warnings: off'; render(); } }, G.threats ? 'Sentry warnings: on' : 'Sentry warnings: off'),
-      h('button.btn', { onclick: (e) => { G.pace = G.pace < 1 ? 1 : 0.5; localStorage.setItem(PACE_KEY, String(G.pace)); e.target.textContent = G.pace < 1 ? 'Animations: fast' : 'Animations: normal'; } }, G.pace < 1 ? 'Animations: fast' : 'Animations: normal'),
-      h('button.btn', { onclick: (e) => { const off = tipsSeen().has('off'); localStorage.setItem(TIPS_KEY, off ? '[]' : '["off"]'); e.target.textContent = off ? 'Tips: on' : 'Tips: off'; hideCoach(); } }, tipsSeen().has('off') ? 'Tips: off' : 'Tips: on'),
-      G.mode === 'link' ? h('button.btn', { onclick: async () => { ov.remove(); showShare(await L.linkFor(G.rec), true); } }, 'Match link') : null,
+      h('button.btn', { onclick: () => { ov.remove(); showSettings(); } }, 'Settings'),
+      G.mode === 'link' && G.seat >= 0 ? h('button.btn', { onclick: async () => { ov.remove(); showShare(await linkOf(), true); } }, 'Match link') : null,
+      G.lastRecap ? h('button.btn', { onclick: () => { ov.remove(); showRecap(G.lastRecap); } }, 'Their last turn') : null,
+      G.s && !G.s.over ? h('button.btn', { disabled: !myTurn(), title: myTurn() ? '' : 'You can concede on your turn', onclick: () => {
+        if (!confirm(G.mode === 'hotseat' ? `Concede for ${nameOf(G.s.active)}?` : 'Concede this match? The other side wins.')) return;
+        ov.remove(); act({ t: 'concede' });
+      } }, 'Concede') : null,
       h('button.btn', { onclick: () => { ov.remove(); showTitle(); } }, 'Leave to the main menu'),
       h('button.btn', { onclick: () => ov.remove() }, 'Back to the game'))), true);
+  ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+}
+
+// Settings: the two volumes, mute, animation speed, calm mode, Sentry warnings and tips. Everything is remembered.
+function showSettings() {
+  const toggle = (label, get, set) => { const b = h('button.btn.small', { onclick: () => { set(!get()); b.textContent = get() ? 'On' : 'Off'; b.classList.toggle('primary', get()); } }, get() ? 'On' : 'Off'); if (get()) b.classList.add('primary'); return h('div.setrow', {}, h('span', {}, label), b); };
+  const slider = (label, kind) => h('div.setrow', {}, h('span', {}, label),
+    h('input', { type: 'range', min: 0, max: 100, step: 5, value: Math.round(volume(kind) * 100), 'aria-label': label, oninput: (e) => { setVolume(kind, e.target.value / 100); if (kind === 'sfx') sfx('click'); } }));
+  const ov = overlay(h('div.dialog.settings', {},
+    h('h2', {}, 'Settings'),
+    slider('Music', 'music'),
+    slider('Sound effects', 'sfx'),
+    toggle('Sound', () => !isMuted(), (v) => setMuted(!v)),
+    toggle('Fast animations', () => G.pace < 1, (v) => { G.pace = v ? 0.5 : 1; localStorage.setItem(PACE_KEY, String(G.pace)); }),
+    toggle('Calm mode (no screen shake or idle motion)', isCalm, setCalm),
+    toggle('Sentry warnings (red dashed lines)', () => G.threats, (v) => { G.threats = v; localStorage.setItem(THREAT_KEY, v ? '1' : '0'); render(); }),
+    toggle('Tips for a first match', () => !tipsSeen().has('off'), (v) => { localStorage.setItem(TIPS_KEY, v ? '[]' : '["off"]'); hideCoach(); }),
+    h('button.btn.primary', { style: { marginTop: '12px' }, onclick: () => ov.remove() }, 'Done')), true);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
 }
 
@@ -1134,7 +1401,8 @@ function showRules() {
       h('li', {}, 'Undo anything until you end your turn. Pin one card to keep it for next turn; the rest are discarded.'),
       h('li', {}, h('b', {}, 'Sentries'), ' (towers, archers, turrets) fire on their own at the end of the enemy turn. Red dashed lines show what they will hit if you end your turn now.'),
       h('li', {}, 'Your leader power charges one pip a turn and can be used at 3.'),
-      h('li', {}, `Going second: you draw ${E.RULES.p2Draw} extra card and get +${E.RULES.p2Bonus} Command on your first ${E.RULES.p2Turns} turns.`)),
+      h('li', {}, `Going second: you draw ${E.RULES.p2Draw} extra card and get +${E.RULES.p2Bonus} Command on your first ${E.RULES.p2Turns} turns.`),
+      h('li', {}, h('b', {}, 'The last rounds: '), `from round ${E.RULES.fever}, siege fever: everything hits +${E.RULES.feverAtk}. From round ${E.RULES.crumble}, walls and towers crumble, losing ${E.RULES.crumbleDmg} HP at the start of their owner's turn. Go for the King.`)),
     h('h3', {}, 'Decks and cards'),
     h('ul', {},
       h('li', {}, 'Every match against the bot or a friend wins you cards: 3 for a win, 1 for a loss. Build your 20-card deck from them in Your decks.'),
@@ -1159,3 +1427,8 @@ function showRules() {
     h('button.btn.primary', { onclick: () => ov.remove() }, 'Got it')), true);
   ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
 }
+
+// start (last, once everything above is defined)
+const startId = new URLSearchParams(location.search).get('m');
+if (startId && /^[a-z2-9]{6,16}$/.test(startId)) openFromServer(startId);
+else if (location.hash.startsWith('#m=')) openFromHash(); else showTitle();

@@ -1,0 +1,13 @@
+# Siegeworks match server. Local: npx wrangler dev (from this folder). Deploying is a separate, deliberate step:
+#   npx wrangler deploy, then the push keys as secrets: npx wrangler secret put VAPID_PUBLIC / VAPID_PRIVATE_JWK
+name = "siegeworks-matches"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "MATCH"
+class_name = "Match"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Match"]

@@ -65,6 +65,7 @@ const idle = async (p) => { for (let i = 0; i < 400; i++) { if (await p.evaluate
   await sleep(100);
   await pb.evaluate(() => document.querySelector('.actionbar .btn.primary').click());
   await sleep(800);
+  await idle(pb); // (the friend watches the host's opening turn first)
   const seatB = await pb.evaluate(() => ({ seat: window.__sw.G.seat, active: window.__sw.G.s.active, hand: window.__sw.G.s.players[1].hand.length }));
   console.log('friend joined:', JSON.stringify(seatB));
   let rounds = 0;

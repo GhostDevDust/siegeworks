@@ -10,7 +10,8 @@ const pack = (a) => {
     case 'attack': return ['a', a.u, a.r, a.c];
     case 'dock': return ['d', a.u];
     case 'leader': return a.r != null ? ['l', a.r, a.c] : ['l'];
-    case 'end': return ['e', a.keep ?? -1];
+    case 'end': return a.msg ? ['e', a.keep ?? -1, a.msg] : ['e', a.keep ?? -1];
+    case 'concede': return ['c'];
     case 'join': return ['j', a.faction, a.name || '', a.deck || 0, a.fort || 0];
   }
   throw new Error('Unknown action ' + a.t);
@@ -22,7 +23,8 @@ const unpack = (x) => {
     case 'a': return { t: 'attack', u: x[1], r: x[2], c: x[3] };
     case 'd': return { t: 'dock', u: x[1] };
     case 'l': return x.length >= 3 ? { t: 'leader', r: x[1], c: x[2] } : { t: 'leader' };
-    case 'e': return { t: 'end', keep: x[1] };
+    case 'e': return x[2] ? { t: 'end', keep: x[1], msg: String(x[2]).slice(0, 120) } : { t: 'end', keep: x[1] };
+    case 'c': return { t: 'concede' };
     case 'j': { const a = { t: 'join', faction: x[1], name: x[2] }; if (x[3]) a.deck = x[3]; if (x[4]) a.fort = x[4]; return a; }
   }
   throw new Error('Bad action in link');

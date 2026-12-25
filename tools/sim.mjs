@@ -1,7 +1,7 @@
 // Bot against bot, every faction pairing, to find crashes and see the balance.
 //   node tools/sim.mjs [games per pairing = 10] [seed = 1]
 //   LEVELS=hard,medium node tools/sim.mjs 20     (bot level for the first and second seat; default medium,medium)
-//   R_clock=10 node tools/sim.mjs                 (override any number in RULES)
+//   R_rounds=12 node tools/sim.mjs                (override any number in RULES)
 import { newGame, replay, RULES } from '../src/engine.js';
 import { botTurn, seededRandom, WEIGHTS, deckForLevel } from '../src/bot.js';
 import { CARDS } from '../src/cards.js';

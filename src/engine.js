@@ -13,7 +13,7 @@ import { CARDS, DECKS, FACTIONS, COLOSSUS, DECK_SIZE, RARITY_MAX, FORT_BUDGET, D
 
 export const W = 5, H = 7, HAND = 5, CHARGE = 3;
 // The numbers most worth tuning (the simulator changes these to compare variants)
-export const RULES = { cmd: 12, rounds: 10, p2Bonus: 2, p2Draw: 1, p2Turns: 4, p2Life: 1, colossusAtk: 1, colossusHp: 2, beam: 4 };
+export const RULES = { cmd: 12, rounds: 10, fever: 8, feverAtk: 1, crumble: 9, crumbleDmg: 2, p2Bonus: 2, p2Draw: 1, p2Turns: 4, p2Life: 1, colossusAtk: 1, colossusHp: 2, beam: 4 };
 export const RELICS = [[3, 1], [3, 3]];
 export const ROWS = [{ front: 4, wall: 5, keep: 6 }, { front: 2, wall: 1, keep: 0 }];
 export const fwd = (p) => (p === 0 ? -1 : 1);
@@ -114,8 +114,10 @@ function build(s, p, faction, fort) {
 }
 
 // ---------- setup ----------
+// A player's name is plain text from whoever made the link: no markup characters, no control characters, 24 at most
+export const cleanName = (n, max = 24) => String(n ?? '').replace(/[<>&"'`\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 function mkPlayer(p, seed, name) {
-  return { name: name || `Player ${p + 1}`, faction: null, joined: false, cmd: 0, deck: [], hand: [], discard: [], lifeStart: 1,
+  return { name: cleanName(name) || `Player ${p + 1}`, faction: null, joined: false, cmd: 0, deck: [], hand: [], discard: [], lifeStart: 1,
     charge: 0, turns: 0, rng: mix(seed, p + 1), ares: 0, freeWorkshop: false };
 }
 
@@ -161,9 +163,13 @@ export const lifePieces = (s, p) => s.units.filter((u) => u.home === p && isLife
 export const coreOf = (s, p) => s.units.find((u) => u.owner === p && u.kw.core) || null;
 const adjacentFriend = (s, u, key) => s.units.some((v) => v !== u && v.owner === u.owner && v.kw[key] && cheb(u.r, u.c, v.r, v.c) === 1);
 
+// The last rounds of a match escalate (Dec 24): from round RULES.fever everything hits harder (siege fever), and from
+// RULES.crumble walls and towers crumble a little at the start of their owner's turn. So the cap is a climax.
+export const roundOf = (s) => Math.ceil(s.turn / 2);
 export function atkOf(s, u) {
   if (u.attack.k === 'none' && !u.attack2) return 0;
   let a = u.baseAtk + u.partAtk + u.atkBonus;
+  if (RULES.fever && roundOf(s) >= RULES.fever) a += RULES.feverAtk;
   if (u.type === 'attack') a += s.players[u.owner].ares;
   if (u.kw.tyrant) a += s.units.filter((v) => v.owner === u.owner && v.kw.synapse).length;
   if (adjacentFriend(s, u, 'rally')) a += 1;
@@ -677,6 +683,12 @@ function startTurn(s, p) {
   const mine = s.units.filter((u) => u.owner === p);
   for (const u of mine) { u.fresh = false; u.moved = false; u.attacked = false; }
   for (const u of mine) if (u.poison > 0 && s.units.includes(u)) { u.poison -= 1; hurt(s, u, 1, null, 'poison'); if (s.over) return; }
+  const round = roundOf(s);
+  if (RULES.fever && round === RULES.fever && p === 0) emit({ e: 'status', p: -1, text: 'Siege fever: everything hits +1 from now on' });
+  if (RULES.crumble && round >= RULES.crumble) {
+    if (round === RULES.crumble && p === 0) emit({ e: 'status', p: -1, text: 'The walls are crumbling' });
+    for (const u of mine) if (u.kind === 'structure' && !isLife(u) && s.units.includes(u)) { hurt(s, u, RULES.crumbleDmg, null, 'crumble'); if (s.over) return; }
+  }
   let extraDraw = 0;
   for (const u of s.units.filter((v) => v.owner === p)) {
     if (!s.units.includes(u)) continue;
@@ -771,7 +783,7 @@ function endTurn(s, keep) {
 function doJoin(s, a) {
   const P = s.players[1];
   if (P.joined) throw new Error('That seat is taken');
-  P.name = (a.name || '').slice(0, 24) || P.name;
+  P.name = cleanName(a.name) || P.name;
   seat(s, 1, a.faction, a.deck, a.fort);
   emit({ e: 'join', p: 1, faction: a.faction });
   if (s.awaitingJoin) { s.awaitingJoin = false; startTurn(s, 1); }
@@ -848,7 +860,13 @@ export function apply(s, a) {
         break;
       }
       case 'leader': useLeader(s, a); break;
-      case 'end': endTurn(s, a.keep); break;
+      case 'end': endTurn(s, a.keep); break; // (a.msg, a line to the other player, rides along: the rules ignore it)
+      case 'concede': { // whoever's turn it is gives up
+        const p = s.active;
+        s.over = true; s.winner = 1 - p; s.conceded = p;
+        emit({ e: 'win', p: 1 - p, how: 'concede' });
+        break;
+      }
       default: throw new Error('Unknown action ' + a.t);
     }
     return EV;
